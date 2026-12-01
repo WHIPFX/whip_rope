@@ -38,7 +38,7 @@ cross(tangent, normal) . dP/dv. Normal map is DirectX style (as Rockstar's).
 
 Untested in game.
 
-WINDING FIXED, 15 Oct 2026 (whip_rope; Josh: "it goes inside out and I see the bottom side")
+WINDING FIXED (whip_rope: it went inside out, showing the bottom side)
   v1 had every HD triangle wound against its normals (144 of 144; the 24 others are zero-area cap tips) and
   half the LOD's (12 of 24). GTA culls by winding, so it drew the inside of the far wall: the underside, lit as
   the underside. Both .ydr were re-wound triangle by triangle so (p1-p0)x(p2-p0) agrees with the vertex normals,
