@@ -96,6 +96,15 @@ Config.Rope.SegmentLength = Config.Rope.Length / (Config.Rope.SegmentCount - 1)
 -- Physics (a step every frame: the same feel at any frame rate)
 
 Config.Physics = {
+    -- The rope engine (also on the settings page, /whip → Settings → Rope → Rope engine):
+    --   'classic'  the original: the nodes pulled to length by ConstraintIterations passes, and the pull on what the
+    --              rope is tied to worked out by Config.Coupling's tuned model
+    --   'xpbd'     extended position-based dynamics: the rope and what it is tied to solved together with real
+    --              masses; the pull, the stretch limit, the snap-back and the tension all come from the solve
+    --              (Config.Xpbd, docs/xpbd.md)
+    -- Every game uses the server's choice, and a rope already out switches over where it is.
+    Solver = 'classic',
+
     -- The most physics steps a second. 0: one every frame. A cap (120, say) saves a little on a very fast PC.
     MaxFps = 0,
 
@@ -121,6 +130,49 @@ Config.Physics = {
     EnergyDecayRate = 0.95,
     SnapBackMultiplier = 2.0,
     SnapBackThreshold = 0.3,
+}
+
+-- The XPBD engine (Physics.Solver = 'xpbd'; client/xpbd.lua, docs/xpbd.md). Classic's Coupling, MaxStretch, pull back,
+-- snap-back and hanging weight are not used by it: each is something this solve works out itself. All on the settings
+-- page, shown while XPBD is the engine.
+Config.Xpbd = {
+    -- How many substeps each step (1/60 s at most) is cut into. More: a stiffer, steadier rope that costs more on every
+    -- game near it. 8 is about classic's cost; 4 is classic's stiffness at under half the cost.
+    Substeps = 8,
+
+    -- The rope's own weight (kg a metre). It sags and swings by it; a heavy rope settles calmer.
+    RopeMass = 1.5,
+
+    -- How stretchy it is: it stretches Stretch (0.10 = 10%) at RatedPull newtons, and in proportion below that.
+    -- A tow strap: about 0.05-0.15 at 30-60 kN. Lower Stretch or higher RatedPull: stiffer.
+    Stretch = 0.10,
+    RatedPull = 30000.0,
+
+    -- Past this stretch it gives no more (0.25: 25% longer than it is): it holds what it is tied to there, as hard as
+    -- it takes. A resource's rope with a hard length (opts.maxStretch, a pump's hose) uses that instead.
+    HardStretch = 0.25,
+
+    -- How much of a stretch's bounce the rope swallows each 1/60 s (0: it bounces like a spring; 1: dead). The yank
+    -- of a tow taking up its slack, and the spring back when it is let go, both die by this.
+    Damping = 0.3,
+
+    -- How much it resists bending (0: a floppy rope; 1: a stiff cable or a hose).
+    Bend = 0.0,
+
+    -- What a player hanging off it weighs (kg): the rope sags and pulls on its ends by it.
+    HangMass = 80.0,
+
+    -- The most a player's hand holds with (N). A car or prop pulled by hand gets at most this; held at it for a moment
+    -- (pulled harder than that), the rope leaves the hand, or drags the player (Config.Drag).
+    Grip = 3000.0,
+
+    -- The most one step's pull may speed up a car or prop (m/s²), whatever the rope wants: a safety net so GTA is never
+    -- handed a kick it cannot take. A hard yank is spread over a few frames instead.
+    MaxAcceleration = 80.0,
+
+    -- Pulled past BreakAt newtons, the rope snaps: the end on the thing pulling it comes loose, for everyone.
+    Breaking = false,
+    BreakAt = 120000.0,
 }
 
 -- Looks

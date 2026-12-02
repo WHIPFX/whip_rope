@@ -527,6 +527,11 @@ local function drivenAway(rope, which, away)
 end
 
 function Rope.ApplyRopeLimit(rope, frameDt)
+    -- The XPBD engine holds the rope to its length inside its own solve (client/xpbd.lua)
+    if Rope.Xpbd.On() then
+        rope.debugLimitDv, rope.debugReturnDv = 0, 0
+        return
+    end
     local cpl = Config.Coupling
     if not cpl or not cpl.Enabled then return end
     rope.debugLimitDv, rope.debugReturnDv = 0, 0
@@ -781,6 +786,12 @@ end
 
 --- The ends pinned, people and explosions, and every node moved on by its speed and gravity.
 function Rope.StepBegin(rope, deltaTime)
+    -- The XPBD engine (Config.Physics.Solver, client/xpbd.lua) steps the rope its own way in the same four parts
+    if Rope.Xpbd.On() then return Rope.Xpbd.Begin(rope, deltaTime) end
+    if rope.engine ~= 'classic' then
+        -- Switched from XPBD: the nodes are shared, its solve state is not
+        rope.engine, rope.xp = 'classic', nil
+    end
     local r = Rope.StepScale(deltaTime)
     -- The ends pinned first (no pull yet: the rope is not settled until the constraints have run)
     ApplyEndPhysics(rope, false)
@@ -798,7 +809,7 @@ function Rope.StepBegin(rope, deltaTime)
     -- one's, so steps of different length do not brake or fling the rope.
     local gStep = Config.Physics.Gravity * (deltaTime * deltaTime)
     local carry = math.min(math.max(deltaTime / (rope.lastStepDt or deltaTime), 0.5), 2.0)
-        * Rope.KeptOver(DAMPING, r)
+        * Rope.KeptOver(Config.Physics.Damping or DAMPING, r)
     rope.lastStepDt = deltaTime
     for i = 1, nodeCount do
         local node = nodes[i]
@@ -840,6 +851,7 @@ end
 --- Constraint passes `from` to `to` of Rope.Const.CONSTRAINT_ITERATIONS. Each link pulls its two nodes back to its
 --- length: all of a stretch, 30% of a squash (a rope, not a rod).
 function Rope.StepSolve(rope, from, to)
+    if Rope.Xpbd.On() then return Rope.Xpbd.Solve(rope, from, to) end
     local cost = WhipCost.start()
     local nodes = rope.nodes
     local nodeCount = #nodes
@@ -876,6 +888,7 @@ end
 
 --- The snap-back of a taut rope let go, then the ground and the walls.
 function Rope.StepWorld(rope, deltaTime)
+    if Rope.Xpbd.On() then return Rope.Xpbd.World(rope, deltaTime) end
     local r = Rope.StepScale(deltaTime)
     local nodes = rope.nodes
     local nodeCount = #nodes
@@ -935,14 +948,36 @@ end
 
 --- The ends pinned again, and the settled rope's pull on what it is tied to (once a step).
 function Rope.StepEnds(rope, deltaTime)
+    if Rope.Xpbd.On() then return Rope.Xpbd.Ends(rope, deltaTime) end
     local cost = WhipCost.start()
     ApplyEndPhysics(rope, true, deltaTime)
     WhipCost.stop('rope: step, ends + pull', cost)
 end
 
+--- How many passes Rope.StepSolve takes in a step: classic's constraint passes, or XPBD's substeps (each read as the
+--- settings page has them now).
+function Rope.SolvePasses()
+    if Rope.Xpbd.On() then return Rope.Xpbd.Passes() end
+    return math.max(1, math.floor(tonumber(Config.Physics.ConstraintIterations) or Rope.Const.CONSTRAINT_ITERATIONS))
+end
+
 function Rope.UpdateRopePhysics(rope, deltaTime)
     Rope.StepBegin(rope, deltaTime)
-    Rope.StepSolve(rope, 1, Rope.Const.CONSTRAINT_ITERATIONS)
+    Rope.StepSolve(rope, 1, Rope.SolvePasses())
     Rope.StepWorld(rope, deltaTime)
     Rope.StepEnds(rope, deltaTime)
 end
+
+-- What client/xpbd.lua shares with classic: where the ends are, what moves what, the two-games line, and handing a
+-- change in speed to GTA. (Classic's own, unchanged.)
+Rope.Phys = {
+    anchorThisFrame = anchorThisFrame,
+    bodyOf = bodyOf,
+    weMove = weMove,
+    pullPoint = pullPoint,
+    sharedSpan = sharedSpan,
+    trackStill = trackStill,
+    isStill = isStill,
+    drivenAway = drivenAway,
+    push = push,
+}

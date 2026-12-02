@@ -15,7 +15,8 @@ shared_script 'shared/settings.lua'   -- the pulling and item settings as a page
 client_scripts {
     '@whip_core/lib/cost.lua', -- timers for whip_core's /whipcost
     'client/state.lua',        -- the state every client file shares
-    'client/physics.lua',      -- how the rope moves, and its pull on what it is tied to
+    'client/physics.lua',      -- how the rope moves, and its pull on what it is tied to (the classic engine)
+    'client/xpbd.lua',         -- the XPBD engine: the rope and what it pulls solved together (Physics.Solver)
     'client/collision.lua',    -- the ground, walls, people walking through it, explosions
     'client/contact.lua',      -- ropes against each other
     'client/mesh.lua',         -- the rope's model pieces, and GTA's own rope along them
