@@ -180,10 +180,16 @@ Config.Xpbd = {
 Config.Visuals = {
     RenderProps = true,
 
-    -- How the rope is drawn:
+    -- How the rope is drawn (also on the settings page, /whip → Settings → Rope → Rope look):
     --   'segments'  rope pieces (whip_rope_seg), one per gap between nodes, stretched to fit
-    --   'gta'       GTA's own rope, every vertex pinned along this one
+    --   'gtawhip'   GTA's own rope renderer in whip's look: a rope type of our own (whip's textures, radius and
+    --               sides, registered with REGISTER_ROPE_DATA), every vertex pinned along this one. One rope object,
+    --               no entities, lit and shadowed by the game's rope shader.
+    --   'gta'       GTA's own rope in one of the game's looks (GtaRopeType), every vertex pinned along this one
+    --   'poly'      drawn triangles: the rope drawn every frame from textured triangles (DRAW_TEXTURED_POLY), with
+    --               no entity and no GTA rope; its light baked into the triangles (no real light or shadow)
     --   'balls'     a tennis ball per node
+    -- A look that will not load falls back: 'gtawhip' to 'gta', 'poly' and 'gta' to 'segments', then to 'balls'.
     Style = 'segments',
 
     -- 'segments': the piece's model, its own length (m), how thick (1 = 3.5 cm; X and Z alike) and how
@@ -197,6 +203,35 @@ Config.Visuals = {
 
     -- 'gta': which of GTA's rope types to pin
     GtaRopeType = 4,
+
+    -- 'gtawhip': the rope type registered for GTA's renderer (the game's own are in common:/data/ropedata.xml). Its
+    -- textures are the rope pieces' (stream/whip_rope_seg.ytd). The game keeps only so many rope types and forgets none
+    -- until you leave the server, so one is registered for each set of these settings and kept.
+    WhipRadius = 0.0175,             -- m (the rope pieces are 3.5 cm thick)
+    WhipSections = 8,                -- sides around the rope
+    WhipTextureDict = 'whip_rope_seg',
+    WhipDiffuse = 'whip_rope_seg_d',
+    WhipNormal = 'whip_rope_seg_n',
+    WhipDistanceMapping = 8.0,       -- how often the strand pattern repeats along it (a metre)
+    WhipUVScaleAround = 1.0,         -- the texture's scale around the rope
+    WhipUVScaleAlong = 1.0,          -- and along it
+    WhipSpecularFresnel = 0.97,
+    WhipSpecularFalloff = 40.0,
+    WhipSpecularIntensity = 0.1,     -- shine
+    WhipBumpiness = 1.0,             -- how deep the strands look (the normal map)
+
+    -- 'poly': drawn triangles
+    PolySides = 2,                   -- 1: a flat strip turned to face the camera (2 triangles a gap); 2: that strip
+                                     -- shaded round (4 a gap); 3-8: a tube with that many sides (only the sides
+                                     -- facing the camera are drawn)
+    PolyRadius = 0.0175,             -- m
+    PolyFaces = 'both',              -- which way round each triangle is drawn: 'front', 'back' or 'both'. GTA shows a
+                                     -- drawn triangle from one side only; 'both' always shows, at twice the triangles
+    PolyBrightness = 1.0,            -- the light baked into it (1: about as the rope pieces look by day)
+    PolyDistance = 60.0,             -- m: not drawn further from the camera than this
+    PolyTextureDict = 'whip_rope_seg',
+    PolyTexture = 'whip_rope_seg_d',
+    PolyLaysPerMetre = 8.0,          -- how often the strand pattern repeats along it
 
     -- 'balls'
     PropModel = `prop_tennis_ball`,   -- a prop per node (backticks = its hash)

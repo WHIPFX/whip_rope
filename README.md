@@ -19,6 +19,8 @@ props and the map, tow with it and hang off it. Other resources make ropes of th
 - **Nothing lost.** A player who leaves with ropes out gets them back as items.
 - **Two rope engines.** Classic, or XPBD: the rope and what it is tied to solved together with real masses, so its
   pull, stretch, snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
+- **Rope looks.** Rope pieces, or a rope drawn with no entities at all: GTA's own rope renderer in whip's look, or
+  textured triangles. Pick one in the settings; `/ropebench` compares what each costs.
 
 ## Requirements
 
@@ -67,6 +69,22 @@ While you hold an end, you can walk or jog but not sprint.
 The settings page shows each engine's own settings only while it is picked. Every player uses the server's choice,
 and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
 
+### The rope look
+
+**Rope look** (`Config.Visuals.Style`) picks how a rope is drawn:
+
+- **Rope pieces** (the default): a prop for every gap between the rope's points, moved every frame.
+- **GTA rope in whip's look**: GTA's own rope renderer, with a rope type of whip's registered with FiveM's
+  `REGISTER_ROPE_DATA` (whip's textures, radius and sides). One rope object per rope and no entities, lit and shadowed
+  by the game.
+- **GTA rope in a game look**: the same, in one of the game's own rope types.
+- **Drawn triangles**: the rope drawn every frame from textured triangles, with no entity and no GTA rope at all; its
+  light is baked in, so it casts no shadow.
+
+A look that will not load on a player's game falls back to the next. A resource's rope with pieces of its own (a pump's
+hose) keeps them. Each look's own settings show only while it is picked; `docs/looks.md` explains each, and what is
+still to be seen in game.
+
 See **Rope System** in WHIP's docs (`whip_core/docs.html`).
 
 ## Admin commands
@@ -79,6 +97,7 @@ These need developer mode on (`/w`).
 | `/ropestatus` | Prints the ropes your game has in the F8 console |
 | `/ropes` | Lists every rope out, in the server console |
 | `/clearropes` | Takes every rope in. Each owner gets theirs back as an item. |
+| `/ropebench [ropes] [seconds]` | Draws test ropes in every rope look in turn and prints what each costs in F8, for you only |
 
 `/ropes` and `/clearropes` also run from the server console.
 

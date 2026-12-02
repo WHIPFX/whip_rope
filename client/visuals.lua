@@ -2,8 +2,9 @@
     whip_rope — LOOKS
 
     How a rope is drawn — Config.Visuals.Style: 'segments' (3D Clanker's rope pieces, client/mesh.lua),
-    'gta' (GTA's own rope pinned along ours, client/mesh.lua) or 'balls' (a prop per node) — along the
-    rope's points (its nodes, or more along a Catmull-Rom spline); someone hanging off the rope drawn by
+    'gtawhip' (GTA's own rope renderer in whip's look, client/mesh.lua), 'gta' (GTA's own rope pinned along ours,
+    client/mesh.lua), 'poly' (drawn triangles, no entities, client/mesh.lua) or 'balls' (a prop per node) — along
+    the rope's points (its nodes, or more along a Catmull-Rom spline); someone hanging off the rope drawn by
     a stand-in ped; and the debug overlay.
 ]]
 
@@ -16,7 +17,10 @@ Rope.HANG_ANIM_NAME = 'rappel_idle'
 -- WHICH LOOK
 -- ============================================================================
 
-Rope.STYLES = { segments = true, gta = true, balls = true }
+Rope.STYLES = { segments = true, gtawhip = true, gta = true, poly = true, balls = true }
+
+-- A look that will not load: the one to try next (client/visuals.lua's Rope.LoadLook)
+local FALLBACK = { gtawhip = 'gta', gta = 'segments', poly = 'segments', segments = 'balls' }
 
 local lookGeneration = 0      -- one more on every change of look: a rope still loading the old one waits on
 
@@ -45,9 +49,11 @@ end
 
 local loadedModels = {}
 
--- A look's model (or GTA's rope textures), loaded once. Waits: from a thread.
+-- A look's model (or GTA's rope textures, or a texture dictionary), loaded once. Waits: from a thread.
 local function ensureLookLoaded(style)
     if style == 'gta' then return Rope.Mesh.EnsureGtaTextures() end
+    if style == 'gtawhip' then return Rope.Mesh.LoadWhipRope() end
+    if style == 'poly' then return Rope.Mesh.LoadPolyTextures() end
     local model = style == 'segments' and Rope.SegmentModel() or Config.Visuals.PropModel
     if loadedModels[model] then return true end
     if not Whip.core:LoadModel(model) then
@@ -58,14 +64,21 @@ local function ensureLookLoaded(style)
     return true
 end
 
---- The look to draw in, loaded: the current one, or the balls when its model or textures will not load
---- (nil when neither will: whip_core is not up). Waits: from a thread.
+--- The look to draw in, loaded: the current one, or the next that loads when it will not ('gtawhip' then 'gta', 'gta'
+--- and 'poly' then the rope pieces, then the balls; nil when none will: whip_core is not up). Waits: from a thread.
 function Rope.LoadLook()
     local style = Rope.CurrentStyle()
-    if ensureLookLoaded(style) then return style end
-    if style ~= 'balls' and ensureLookLoaded('balls') then return 'balls' end
+    while style do
+        if style ~= 'segments' or IsModelInCdimage(Rope.SegmentModel()) then
+            if ensureLookLoaded(style) then return style end
+        end
+        style = FALLBACK[style]
+    end
     return nil
 end
+
+--- One look loaded (/ropebench, and a resource's own pieces under a look without pieces). Waits: from a thread.
+Rope.EnsureLookLoaded = ensureLookLoaded
 
 function Rope.LookGeneration() return lookGeneration end
 
@@ -83,6 +96,7 @@ function Rope.ReleaseLookModels()
     for model in pairs(loadedModels) do SetModelAsNoLongerNeeded(model) end
     loadedModels = {}
     Rope.Mesh.ReleaseGtaTextures()
+    Rope.Mesh.ReleasePolyTextures()
 end
 
 -- The look's settings changed in /whip → Settings → Rope: the thickness is read every frame (each piece
@@ -170,6 +184,7 @@ local function RopePoints(rope)
     rope.lookPoints = pts
     return pts
 end
+Rope.RopePoints = RopePoints
 
 --- Draw a rope in `style` (loaded already: Rope.LoadLook), where it lies now — a rope asleep is not
 --- drawn again until it wakes. False when GTA would not make its rope (the watchdog asks again).
@@ -190,6 +205,13 @@ function Rope.CreateRopeVisuals(rope, style)
     elseif style == 'gta' then
         if not Rope.Mesh.CreateGta(rope, Rope.GtaRopeType()) then return false end
         Rope.Mesh.UpdateGta(rope, RopePoints(rope))
+    elseif style == 'gtawhip' then
+        -- GTA's rope in whip's own rope type (registered as it loaded: Rope.Mesh.LoadWhipRope)
+        local t = Rope.Mesh.WhipRopeType()
+        if not t or not Rope.Mesh.CreateGta(rope, t) then return false end
+        Rope.Mesh.UpdateGta(rope, RopePoints(rope))
+    elseif style == 'poly' then
+        -- Nothing to make: drawn every frame from its points (client/main.lua, Rope.Mesh.DrawPolyRopes)
     else
         style = 'balls'
         local nodes = rope.nodes
@@ -222,8 +244,10 @@ function Rope.UpdateRopeVisuals(rope)
     if not Config.Visuals.RenderProps or not rope.lookReady then return end
     if rope.lookStyle == 'segments' then
         return Rope.Mesh.Update(rope, RopePoints(rope))
-    elseif rope.lookStyle == 'gta' then
+    elseif rope.lookStyle == 'gta' or rope.lookStyle == 'gtawhip' then
         return Rope.Mesh.UpdateGta(rope, RopePoints(rope))
+    elseif rope.lookStyle == 'poly' then
+        return   -- drawn every frame by client/main.lua, asleep and at rest too
     end
 
     local nodes = rope.nodes

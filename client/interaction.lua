@@ -701,6 +701,12 @@ function Rope.EnsureRopeProps(rope)
             local generation = Rope.LookGeneration()
             local style = Rope.LoadLook()
             if not style or Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end
+            -- A resource's rope in its own pieces (a pump's hose) keeps them under the looks that draw no pieces of
+            -- their own (they would draw it in whip's rope texture)
+            if (style == 'gtawhip' or style == 'poly') and rope.opts and rope.opts.look
+                and IsModelInCdimage(Rope.SegmentModel()) and Rope.EnsureLookLoaded('segments') then
+                style = 'segments'
+            end
             -- A resource's rope in its own pieces (a pump's hose): those loaded first (client/api.lua)
             if style == 'segments' then Rope.LoadOwnLook(rope) end
             if Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end

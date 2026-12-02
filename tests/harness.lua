@@ -11,7 +11,13 @@
     leans on one shows it.
 ]]
 
-local H = { unknown = {}, events = {}, notices = {} }
+local H = {
+    unknown = {}, events = {}, notices = {},
+    -- What the drawing natives were asked (counts by name), the triangles drawn this frame, the GTA ropes made
+    calls = {}, tris = {}, ropes = {}, objects = {},
+    ropeDataLeft = 100,   -- rope types REGISTER_ROPE_DATA still takes (0: the game's pool is full)
+    runThreads = false,   -- CreateThread runs its function at once (only once the resource has loaded), Wait ticks
+}
 
 -- ============================================================================
 -- vector3 (CfxLua's: arithmetic, # for length, .x .y .z)
@@ -56,7 +62,11 @@ function H.reset()
     W.ms, W.t, W.frameDt = 1000.0, 0.0, 1 / 60
     W.boxes, W.entities, W.nextId, W.netToEntity = {}, {}, 100, {}
     W.handPos = vec(0, 0, 1.2)
+    W.cam = vec(2.5, -6.0, 5.0)
+    W.hours = 12
     H.events, H.notices = {}, {}
+    H.calls, H.tris, H.ropes, H.objects = {}, {}, {}, {}
+    H.ropeDataLeft = 100
     if Rope then
         Rope.System.ropes = {}
         Rope.HangingPlayers = {}
@@ -279,8 +289,21 @@ end
 N.IsPedDeadOrDying = function() return false end
 N.IsPedRagdoll = function() return false end
 N.GetVehiclePedIsIn = function() return 0 end
-N.Wait = function() end
-N.CreateThread = function() end
+N.Wait = function(ms)
+    -- In a thread run by the harness (H.runThreads), a wait is a frame (or ms) gone by
+    if H.inThread then
+        W.ms = W.ms + math.max(tonumber(ms) or 0, 1000.0 / 60.0)
+        Rope.Frame = Rope.Frame + 1
+    end
+end
+N.CreateThread = function(fn)
+    if H.runThreads then
+        local was = H.inThread
+        H.inThread = true
+        fn()
+        H.inThread = was
+    end
+end
 N.SetTimeout = function() end
 N.RegisterNetEvent = function() end
 N.AddEventHandler = function() end
@@ -294,6 +317,66 @@ N.IsDisabledControlJustPressed = function() return false end
 N.DrawLine = function() end
 N.DrawMarker = function() end
 
+-- Drawing: every call counted in H.calls; the triangles of this frame in H.tris
+local function count(name) H.calls[name] = (H.calls[name] or 0) + 1 end
+-- The network clock: the world's, plus the Lua time really spent (so /ropebench reads this machine's Lua cost)
+N.GetNetworkTimeAccurate = function() return W.ms + os.clock() * 1000.0 end
+N.GetFinalRenderedCamCoord = function() return W.cam end
+N.GetGameplayCamCoord = function() return W.cam end
+N.GetClockHours = function() return W.hours end
+N.GetClockMinutes = function() return 0 end
+N.RequestStreamedTextureDict = function() count('RequestStreamedTextureDict') end
+N.HasStreamedTextureDictLoaded = function() return true end
+N.SetStreamedTextureDictAsNoLongerNeeded = function() end
+N.RegisterRopeData = function(...)
+    count('RegisterRopeData')
+    if H.ropeDataLeft <= 0 then return nil end
+    H.ropeDataLeft = H.ropeDataLeft - 1
+    H.lastRopeData = { ... }
+    H.nextRopeType = (H.nextRopeType or 8) + 1
+    return H.nextRopeType - 1
+end
+N.RopeLoadTextures = function() count('RopeLoadTextures') end
+N.RopeAreTexturesLoaded = function() return true end
+N.RopeUnloadTextures = function() end
+N.AddRope = function(x, y, z, rx, ry, rz, len, ropeType)
+    count('AddRope')
+    local id = #H.ropes + 1000
+    H.ropes[id] = { type = ropeType, length = len, vertices = 16, pins = 0 }
+    H.lastRopeType = ropeType
+    return id
+end
+N.DoesRopeExist = function(id) return H.ropes[id] ~= nil end
+N.RopeSetUpdatePinverts = function() end
+N.GetRopeVertexCount = function(id) return H.ropes[id] and H.ropes[id].vertices or 0 end
+N.PinRopeVertex = function(id) count('PinRopeVertex'); if H.ropes[id] then H.ropes[id].pins = H.ropes[id].pins + 1 end end
+N.DeleteRope = function(id) H.ropes[id] = nil end
+N.DrawTexturedPolyWithThreeColours = function(x1, y1, z1, x2, y2, z2, x3, y3, z3, r1, g1, b1, a1, r2, g2, b2, a2,
+                                              r3, g3, b3, a3, dict, tex, u1, v1, w1, u2, v2, w2, u3, v3, w3)
+    count('DrawTexturedPolyWithThreeColours')
+    H.tris[#H.tris + 1] = { vec(x1, y1, z1), vec(x2, y2, z2), vec(x3, y3, z3), shades = { r1, r2, r3 },
+        uv = { u1, v1, u2, v2, u3, v3 }, w = { w1, w2, w3 }, dict = dict, tex = tex }
+end
+N.IsModelInCdimage = function() return true end
+N.HasModelLoaded = function() return true end
+N.SetModelAsNoLongerNeeded = function() end
+N.CreateObject = function(model, x, y, z)
+    count('CreateObject')
+    local id = H.addEntity({ kind = 'object', model = model, pos = vec(x, y, z), frozen = true, networked = false })
+    H.objects[id] = true
+    return id
+end
+N.DeleteObject = function(id) H.objects[id] = nil; W.entities[id] = nil end
+N.DeleteEntity = N.DeleteObject
+N.SetEntityAsMissionEntity = function() end
+N.SetEntityCollision = function() end
+N.FreezeEntityPosition = function() end
+N.SetEntityMatrix = function() count('SetEntityMatrix') end
+N.SetEntityCoords = function() count('SetEntityCoords') end
+N.SetEntityRotation = function() end
+N.SetEntityLodDist = function() end
+N.SetEntityVisible = function() end
+
 for k, f in pairs(N) do _G[k] = f end
 Citizen = { Wait = N.Wait, CreateThread = N.CreateThread, SetTimeout = N.SetTimeout }
 exports = setmetatable({}, { __index = function() return setmetatable({}, { __index = function() return function() end end }) end,
@@ -305,6 +388,7 @@ WhipCost = { start = function() return 0 end, stop = function() end }
 local core = setmetatable({}, { __index = function(_, name)
     return function(_, ...)
         if name == 'Notify' then H.notices[#H.notices + 1] = select(1, ...) end
+        if name == 'LoadModel' or name == 'HasDevTools' then return true end
         return nil
     end
 end })
@@ -342,6 +426,7 @@ local CLIENT = {
     'client/state.lua', 'client/physics.lua', 'client/xpbd.lua', 'client/collision.lua', 'client/contact.lua',
     'client/mesh.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
     'client/drag.lua', 'client/keep.lua', 'client/ui.lua', 'client/main.lua', 'client/api.lua',
+    'client/bench.lua',
 }
 
 --- GTA's joaat hash (CfxLua turns a backtick name into it at load time)
@@ -489,7 +574,13 @@ function H.run(seconds, fps, onFrame)
                 Rope.TouchRopes(ropes, dt)
             end
         end
-        for _, rope in pairs(ropes) do Rope.ApplyRopeLimit(rope, frameDt) end
+        H.tris = {}
+        for _, rope in pairs(ropes) do
+            Rope.ApplyRopeLimit(rope, frameDt)
+            -- The look, as client/main.lua draws it (awake ropes), and the drawn ropes every frame
+            if rope.simulated ~= false and not rope.resting and rope.lookReady then Rope.UpdateRopeVisuals(rope) end
+        end
+        if Rope.Mesh and Rope.Mesh.DrawPolyRopes then Rope.Mesh.DrawPolyRopes(ropes) end
         H.physics(frameDt)
         if onFrame then onFrame(W.t) end
     end

@@ -29,6 +29,7 @@ client_scripts {
     'client/ui.lua',           -- whip's prompts and wheel entries, the hint capsule
     'client/main.lua',         -- the loops, the commands, cleaning up
     'client/api.lua',          -- the client side of the rope exports
+    'client/bench.lua',        -- /ropebench: what each rope look costs (developer mode)
 }
 
 server_scripts {

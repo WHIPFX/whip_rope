@@ -314,6 +314,12 @@ CreateThread(function()
                 end
             end
 
+            -- Ropes drawn from triangles: every frame, asleep or at rest too (nothing stays on screen by itself)
+            local polyCost = WhipCost.start()
+            local drew, drawErr = pcall(Rope.Mesh.DrawPolyRopes, ropes)
+            if not drew then report('drawing', 'the drawn ropes', drawErr) end
+            WhipCost.stop('rope: frame, drawn triangles', polyCost)
+
             -- Hanging: jump lets go (move controls are blocked, so read the disabled one) — not in its
             -- first half second, so nothing pressed along with the hold drops it straight away
             if Rope.IsPlayerHanging() and now - (Rope.HangStartedAt or 0) > 500
@@ -338,7 +344,8 @@ CreateThread(function()
             -- Every rope asleep (all far away), nobody hanging or drawn hanging, no overlay: nothing to step or draw, so
             -- the loop looks again in a quarter of a second rather than every frame. The range check above still runs
             -- (twice a second per rope), and a rope that wakes is laid out afresh, so the time slept is not stepped.
-            if not Rope.AnyAwake() and not Rope.IsPlayerHanging() and not next(Rope.Clones) and not debugOn then
+            if not Rope.AnyAwake() and not Rope.IsPlayerHanging() and not next(Rope.Clones) and not debugOn
+                and not Rope.Mesh.PolyInView(ropes) then
                 acc = 0.0
                 Wait(250)
             else
@@ -403,7 +410,9 @@ RegisterCommand('ropestatus', function()
     if not devAllowed() then return end
     local _, heldKey, heldEnd = Rope.MyHeld()
     print('=== whip_rope ===')
-    print('Look:', Rope.CurrentStyle() .. (Rope.CurrentStyle() == 'gta' and (' type ' .. Rope.GtaRopeType()) or ''))
+    local look = Rope.CurrentStyle()
+    local ropeType = look == 'gta' and Rope.GtaRopeType() or look == 'gtawhip' and Rope.Mesh.WhipRopeType() or nil
+    print('Look:', look .. (ropeType and (' type ' .. tostring(ropeType)) or ''))
     print('Holding:', heldKey and (heldEnd .. ' of rope ' .. tostring(heldKey)) or 'nothing')
     local hang = Rope.HangingPlayers[Rope.MyServerId()]
     print('Hanging:', hang and ('rope ' .. hang.serverRopeId .. ', node ' .. hang.nodeIndex) or 'no')

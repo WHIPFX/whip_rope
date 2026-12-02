@@ -424,6 +424,194 @@ test('hand_lets_go', function()
     check(rope.originType == 'free', 'the end is loose here at once')
 end)
 
+-- ============================================================================
+-- ROPE LOOKS (client/visuals.lua, client/mesh.lua)
+-- ============================================================================
+
+--- A rope between two posts, drawn in `style` (loaded as a game loads it, falling back as it does).
+local function lookRope(style, overrides)
+    H.reset()
+    H.config('xpbd', overrides)
+    Config.Visuals.Style = style
+    local rope = H.rope({ origin = { fixed = vec(0, 0, 5) }, tail = { fixed = vec(5, 0, 5) } })
+    local loaded = Rope.LoadLook()
+    local made = loaded and Rope.CreateRopeVisuals(rope, loaded)
+    return rope, loaded, made
+end
+
+--- Distance from p to the rope's drawn line (its points).
+local function offLine(p, points)
+    local best = math.huge
+    for k = 1, #points - 1 do
+        local a, b = points[k], points[k + 1]
+        local ab = b - a
+        local t = ((p - a).x * ab.x + (p - a).y * ab.y + (p - a).z * ab.z) / math.max(1e-12, ab.x * ab.x + ab.y * ab.y + ab.z * ab.z)
+        t = math.max(0, math.min(1, t))
+        best = math.min(best, #(p - (a + ab * t)))
+    end
+    return best
+end
+
+local function facesCamera(t)
+    local a, b, c = t[1], t[2], t[3]
+    local u, v = b - a, c - a
+    local n = vec(u.y * v.z - u.z * v.y, u.z * v.x - u.x * v.z, u.x * v.y - u.y * v.x)
+    local cam = H.world.cam
+    return n.x * (cam.x - a.x) + n.y * (cam.y - a.y) + n.z * (cam.z - a.z) > 0
+end
+
+test('look_segments', function()
+    local rope, loaded, made = lookRope('segments')
+    H.run(0.5, 60)
+    print(('  pieces made %d, placed %d times'):format(H.calls.CreateObject or 0, H.calls.SetEntityMatrix or 0))
+    check(loaded == 'segments' and made, 'the rope pieces load and are made')
+    check((H.calls.CreateObject or 0) == #rope.nodes - 1, 'a piece for every gap')
+    check((H.calls.SetEntityMatrix or 0) >= #rope.nodes - 1, 'and each placed by its matrix')
+    Rope.DestroyRopeVisuals(rope)
+    check(next(H.objects) == nil, 'and taken away again')
+end)
+
+test('look_gtawhip', function()
+    -- (Loaded afresh: the rope types registered are kept for a whole session, as the game keeps them)
+    H.load()
+    local rope, loaded, made = lookRope('gtawhip')
+    H.run(0.5, 60)
+    local frames = 30
+    print(('  look %s, registered %d, rope type %s, pins %d (%d a frame)'):format(tostring(loaded),
+        H.calls.RegisterRopeData or 0, tostring(H.lastRopeType), H.calls.PinRopeVertex or 0,
+        math.floor((H.calls.PinRopeVertex or 0) / frames)))
+    check(loaded == 'gtawhip' and made, 'whip\'s look loads and the rope is made')
+    check(H.lastRopeType == Rope.Mesh.WhipRopeType() and H.lastRopeType >= 8, 'drawn in whip\'s own rope type')
+    check((H.calls.RopeLoadTextures or 0) >= 1, 'GTA\'s rope textures loaded again after registering')
+    local d = H.lastRopeData
+    check(d and math.abs(d[2] - Config.Visuals.WhipRadius) < 1e-9 and d[3] == 'whip_rope_seg_d' and d[4] == 'whip_rope_seg_n',
+        'registered with whip\'s radius and textures')
+    check((H.calls.PinRopeVertex or 0) >= 16 * frames, 'every vertex pinned every frame')
+    -- Registered once for the same settings, again only for new ones, and never more than six
+    local before = H.calls.RegisterRopeData or 0
+    Rope.Mesh.LoadWhipRope()
+    Rope.Mesh.LoadWhipRope()
+    check((H.calls.RegisterRopeData or 0) == before, 'the same settings: no second registration')
+    for k = 1, 10 do
+        Config.Visuals.WhipRadius = 0.01 + k * 0.001
+        Rope.Mesh.LoadWhipRope()
+    end
+    print(('  after ten new radii: %d registrations in all'):format(H.calls.RegisterRopeData or 0))
+    check((H.calls.RegisterRopeData or 0) <= 6 + 1, 'never more than six rope types of ours (the game\'s pool is small)')
+    Rope.DestroyRopeVisuals(rope)
+    check(next(H.ropes) == nil, 'the GTA rope is deleted with the look')
+
+    -- The game takes no more rope types: whip's look falls back to GTA's own rope, and asks no more
+    H.load()
+    H.reset()
+    H.ropeDataLeft = 0
+    H.config('xpbd')
+    Config.Visuals.Style = 'gtawhip'
+    local fell = Rope.LoadLook()
+    local asked = H.calls.RegisterRopeData or 0
+    Rope.LoadLook()
+    check(fell == 'gta', 'no rope type left: GTA\'s own rope instead (' .. tostring(fell) .. ')')
+    check((H.calls.RegisterRopeData or 0) == asked, 'and the game is not asked again')
+    H.load()
+end)
+
+test('look_poly', function()
+    local rope, loaded, made = lookRope('poly')
+    H.run(0.4, 60)
+    local gaps = #rope.nodes - 1
+    local tris = #H.tris
+    local worst, badUv, badShade = 0.0, 0, 0
+    local points = Rope.RopePoints(rope)
+    for _, t in ipairs(H.tris) do
+        for k = 1, 3 do worst = math.max(worst, offLine(t[k], points)) end
+        for _, u in ipairs(t.uv) do if u ~= u then badUv = badUv + 1 end end
+        for _, sh in ipairs(t.shades) do if sh < 0 or sh > 255 then badShade = badShade + 1 end end
+    end
+    print(('  %d triangles a frame for %d gaps (strip shaded round, both sides), furthest corner %s m off the rope'):format(
+        tris, gaps, ('%.4f'):format(worst)))
+    check(loaded == 'poly' and made, 'the drawn look loads')
+    check(tris == gaps * 4 * 2, 'a round strip: 4 triangles a gap, each drawn both ways')
+    check(worst <= Config.Visuals.PolyRadius * 1.01, 'every corner on the rope, within its radius')
+    check(badUv == 0 and badShade == 0, 'texture coordinates and colours in range')
+    check(H.tris[1].dict == 'whip_rope_seg' and H.tris[1].tex == 'whip_rope_seg_d', 'in the rope pieces\' texture')
+    check(H.calls.CreateObject == nil and next(H.ropes) == nil, 'no entity and no GTA rope at all')
+
+    Config.Visuals.PolySides = 1
+    H.run(1 / 60, 60)
+    check(#H.tris == gaps * 2 * 2, 'a flat strip: 2 a gap')
+    Config.Visuals.PolyFaces = 'front'
+    H.run(1 / 60, 60)
+    local front = true
+    for _, t in ipairs(H.tris) do if not facesCamera(t) then front = false end end
+    check(#H.tris == gaps * 2 and front, 'front only: half, every one turned to the camera')
+    Config.Visuals.PolyFaces = 'back'
+    H.run(1 / 60, 60)
+    local back = true
+    for _, t in ipairs(H.tris) do if facesCamera(t) then back = false end end
+    check(#H.tris == gaps * 2 and back, 'back only: the other half')
+
+    Config.Visuals.PolySides, Config.Visuals.PolyFaces = 6, 'front'
+    H.run(1 / 60, 60)
+    local perGap = #H.tris / gaps
+    print(('  a 6-sided tube: %s triangles a gap (only the sides facing the camera)'):format(('%.1f'):format(perGap)))
+    check(perGap >= 4 and perGap <= 8, 'a tube draws only the sides that face the camera')
+    worst = 0.0
+    for _, t in ipairs(H.tris) do for k = 1, 3 do worst = math.max(worst, offLine(t[k], points)) end end
+    check(worst <= Config.Visuals.PolyRadius * 1.01 + 1e-6, 'the tube on the rope too')
+
+    -- At rest and asleep it is still drawn (nothing stays on screen by itself); far off it is not
+    rope.resting, rope.simulated = true, false
+    H.run(1 / 60, 60)
+    check(#H.tris > 0, 'drawn while the rope rests and sleeps')
+    check(Rope.Mesh.PolyInView(Rope.System.ropes), 'and the loop keeps running every frame for it')
+    H.world.cam = vec(500, 0, 5)
+    H.run(1 / 60, 60)
+    check(#H.tris == 0 and not Rope.Mesh.PolyInView(Rope.System.ropes), 'not drawn past its distance')
+
+    -- Night: darker
+    H.world.cam = vec(2.5, -6.0, 5.0)
+    rope.resting, rope.simulated = false, true
+    H.run(1 / 60, 60)
+    local day = H.tris[1].shades[1]
+    H.world.hours = 0
+    H.run(1 / 60, 60)
+    check(H.tris[1].shades[1] < day * 0.6, 'dimmer at night')
+end)
+
+test('look_own_pieces', function()
+    -- A resource's rope in pieces of its own (a pump's hose) keeps them under the looks with none
+    H.reset()
+    H.config('xpbd')
+    Config.Visuals.Style = 'poly'
+    local rope = H.rope({ origin = { fixed = vec(0, 0, 5) }, tail = { fixed = vec(5, 0, 5) } })
+    rope.opts = { look = { model = 12345 } }
+    H.runThreads = true
+    Rope.EnsureRopeProps(rope)
+    H.runThreads = false
+    print(('  a hose under drawn triangles is drawn in: %s'):format(tostring(rope.lookStyle)))
+    check(rope.lookStyle == 'segments', 'its own pieces, not whip\'s rope texture')
+    Rope.DestroyRopeVisuals(rope)
+end)
+
+test('bench', function()
+    H.reset()
+    H.config('xpbd')
+    local rows, base
+    H.runThreads = true
+    local started = Rope.Bench.Run(3, 1, function(r, b) rows, base = r, b end)
+    H.runThreads = false
+    check(started, 'the bench starts')
+    check(rows ~= nil and #rows == 5, 'every look measured')
+    local made = true
+    for _, r in ipairs(rows or {}) do
+        if r.err or r.made ~= 3 then made = false print('    ' .. r.look .. ': ' .. tostring(r.err)) end
+    end
+    check(made, 'three test ropes made in each look')
+    check(next(H.objects) == nil and next(H.ropes) == nil, 'nothing left behind: no props, no GTA ropes')
+    check(next(Rope.System.ropes) == nil, 'and the test ropes were never real ropes')
+    check(base and base.frames > 10, 'the baseline ran')
+end)
+
 -- The classic engine on this branch against another copy of the resource (ROPE_BASE): same world, same numbers.
 test('classic_unchanged', function()
     local base = os.getenv('ROPE_BASE')
