@@ -17,6 +17,8 @@ props and the map, tow with it and hang off it. Other resources make ropes of th
 - **In the Director.** Cards to make, move and remove ropes, and goals for tying a rope, hanging on one or pulling one
   too far.
 - **Nothing lost.** A player who leaves with ropes out gets them back as items.
+- **Two rope engines.** Classic, or XPBD: the rope and what it is tied to solved together with real masses, so its
+  pull, stretch, snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
 
 ## Requirements
 
@@ -47,8 +49,23 @@ While you hold an end, you can walk or jog but not sprint.
 ## Configuration
 
 - **`/whip` → Settings → Rope:** who may handle a rope, whether tying to a car needs its keys, tying to the map,
-  reach, the rope's length and node count, ropes per player, what a rope bumps into, hanging and holding.
+  reach, the rope's length and node count, ropes per player, the rope engine, what a rope bumps into, hanging and
+  holding.
 - **`config.lua`:** how the rope pulls, moves and looks. Each setting is explained there.
+
+### The rope engine
+
+**Rope engine** (`Config.Physics.Solver`) picks how ropes are worked out:
+
+- **Classic** (the default): the nodes are pulled to length by repeated passes, and how hard the rope pulls a car is
+  a separate tuned model (`Config.Coupling`: a spring curve, a backstop, a pull back, a snap-back).
+- **XPBD**: the rope and the cars and props it is tied to are solved together with their real masses
+  (`Config.Xpbd`). The pull on a car, the hard stop, the snap when it is let go, a hanging player's weight and the
+  rope's tension all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope leaves
+  the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the stiffer rope.
+
+The settings page shows each engine's own settings only while it is picked. Every player uses the server's choice,
+and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
 
 See **Rope System** in WHIP's docs (`whip_core/docs.html`).
 
@@ -58,7 +75,7 @@ These need developer mode on (`/w`).
 
 | Command | Does |
 | --- | --- |
-| `/ropedebug` | Shows each rope's ends, stretch and pull, for you only |
+| `/ropedebug` | Shows each rope's ends, stretch and pull (with XPBD: its tension at each end), for you only |
 | `/ropestatus` | Prints the ropes your game has in the F8 console |
 | `/ropes` | Lists every rope out, in the server console |
 | `/clearropes` | Takes every rope in. Each owner gets theirs back as an item. |
@@ -68,9 +85,18 @@ These need developer mode on (`/w`).
 ## For developers
 
 Other resources make and control ropes through `exports.whip_rope`: `CreateRope`, `SetRopeEnd`, `SetRopeRules`,
-`RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` on the client. Events such as
-`whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)** and **Learning from rope** in
-WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
+`RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` and `GetRopeTension` (each end's pull in newtons)
+on the client. Events such as `whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)**
+and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
+
+### Tests
+
+`lua54 tests/run.lua` runs the rope's real client files headlessly against a small stand-in world
+(`tests/harness.lua`), with both engines: weights and tensions, towing, a hand's grip, snap-back, frame rates,
+switching engine mid-rope, snapping, a hose's hard length, the ground, ropes resting on each other, and the settings
+page. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that the
+classic engine moves every node exactly as that copy does. `lua54 tests/syntax.lua <files>` parses files as CfxLua
+does.
 
 ## License
 

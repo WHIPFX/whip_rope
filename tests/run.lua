@@ -321,6 +321,109 @@ test('performance', function()
     end
 end)
 
+test('settings_page', function()
+    -- The page as shared/settings.lua gave it to Whip.configPage, against config.lua's defaults
+    local page = H.configPage
+    check(page ~= nil, 'the settings page was declared')
+    if not page then return end
+    local rows, byKey = {}, {}
+    for _, g in ipairs(page.groups) do
+        for _, r in ipairs(g.settings) do
+            rows[#rows + 1] = r
+            byKey[r.key] = r
+        end
+    end
+    local function at(path)
+        local t = H.defaults
+        for part in path:gmatch('[^%.]+') do
+            if type(t) ~= 'table' then return nil end
+            t = t[part]
+        end
+        return t
+    end
+    local bad = {}
+    for _, r in ipairs(rows) do
+        local v = at(r.key)
+        local ok = v ~= nil
+        if ok and (r.type == 'number' or r.type == 'int') then
+            ok = type(v) == 'number' and (not r.min or v >= r.min) and (not r.max or v <= r.max)
+            if r.type == 'int' then ok = ok and math.type(v) == 'integer' or (ok and v == math.floor(v)) end
+        elseif ok and r.type == 'bool' then
+            ok = type(v) == 'boolean'
+        elseif ok and r.type == 'enum' then
+            local found = false
+            for _, o in ipairs(r.options or {}) do if o.value == v then found = true end end
+            ok = found
+        end
+        if r.shownWhen then
+            local dep = byKey[r.shownWhen.path]
+            ok = ok and dep ~= nil
+        end
+        if not ok then bad[#bad + 1] = r.key end
+    end
+    check(#bad == 0, 'every row names a setting config.lua has, in range, and shows by a row on the page (bad: '
+        .. table.concat(bad, ', ') .. ')')
+    local solver = byKey['Physics.Solver']
+    local values = {}
+    for _, o in ipairs(solver and solver.options or {}) do values[o.value] = true end
+    check(values.classic and values.xpbd, 'the engine can be set to classic or xpbd')
+    local wrong = {}
+    for _, r in ipairs(rows) do
+        local isX = r.key:match('^Xpbd%.') ~= nil
+        local w = r.shownWhen
+        if isX and not (w and w.path == 'Physics.Solver' and w.equals == 'xpbd') then wrong[#wrong + 1] = r.key end
+        if w and w.path == 'Physics.Solver' and w.equals == 'classic' and isX then wrong[#wrong + 1] = r.key end
+    end
+    check(#wrong == 0, 'every XPBD setting shows only with XPBD (' .. table.concat(wrong, ', ') .. ')')
+    local classicRows = 0
+    for _, r in ipairs(rows) do
+        if r.shownWhen and r.shownWhen.path == 'Physics.Solver' and r.shownWhen.equals == 'classic' then
+            classicRows = classicRows + 1
+        end
+    end
+    print(('  %d rows; %d shown only with Classic'):format(#rows, classicRows))
+    check(classicRows >= 5, 'Classic has its own rows too')
+end)
+
+test('carry_together', function()
+    -- Two ropes, one sagging onto the other, with ropes taking each other's weight (contact between substeps)
+    H.reset()
+    H.config('xpbd', { ['RopeContact.Enabled'] = true, ['RopeContact.Carry'] = true })
+    local a = H.rope({ origin = { fixed = vec(0, -2.8, 3) }, tail = { fixed = vec(0, 2.8, 3) } })
+    local b = H.rope({ origin = { fixed = vec(-2.8, 0, 3.8) }, tail = { fixed = vec(2.8, 0, 3.8) } })
+    local through = false
+    H.run(4.0, 60, function()
+        -- where they cross (x ~ 0, y ~ 0): b must stay above a
+        local za, zb = math.huge, math.huge
+        for _, n in ipairs(a.nodes) do if math.abs(n.position.y) < 0.3 and n.position.z < za then za = n.position.z end end
+        for _, n in ipairs(b.nodes) do if math.abs(n.position.x) < 0.3 and n.position.z < zb then zb = n.position.z end end
+        if zb < za - 0.08 then through = true end
+    end)
+    print(('  lowest of each where they cross: a %s, b %s'):format(fmt(H.lowest(a)), fmt(H.lowest(b))))
+    check(Rope.Carrying(), 'carry mode is on (ropes step together)')
+    check(H.finite(a) and H.finite(b), 'finite')
+    check(not through, 'the upper rope rests on the lower one, never through it')
+end)
+
+test('hand_lets_go', function()
+    -- Holding a rope tied to a car that drives off: past a moment at the grip, the hold loop lets go
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false })
+    local car = H.addVehicle({ pos = vec(0, 4.5, 0.7), heading = 0.0, driver = true, targetSpeed = 9.0, engine = 5.0, netId = 4 })
+    local rope = H.rope({ origin = { hand = true }, tail = { vehicle = car, offset = vec(0, -2.2, 0) } })
+    H.world.handPos = vec(0, 0, 1.2)
+    local frames = 0
+    H.run(5.0, 60, function()
+        frames = frames + 1
+        if frames % 12 == 0 then Rope.CheckHeldEnds() end
+    end)
+    local released = false
+    for _, e in ipairs(H.events) do if e.name == 'whip_rope:release' then released = true end end
+    print(('  released: %s, origin now %s'):format(tostring(released), tostring(rope.originType)))
+    check(released, 'a car pulling harder than the grip takes the rope out of the hand')
+    check(rope.originType == 'free', 'the end is loose here at once')
+end)
+
 -- The classic engine on this branch against another copy of the resource (ROPE_BASE): same world, same numbers.
 test('classic_unchanged', function()
     local base = os.getenv('ROPE_BASE')
