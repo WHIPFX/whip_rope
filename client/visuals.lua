@@ -519,7 +519,14 @@ function Rope.DrawDebugOverlay()
             EndString(rope, 'origin', me), EndString(rope, 'tail', me),
             rope.simulated == false and 'asleep (far)' or (rope.resting and 'at rest' or 'simulated')))
         y = y + spacing
-        if rope.debugRopeLength then
+        if Rope.Xpbd.On() then
+            -- The XPBD engine: the real pull through each end, how stretched it is, a hand at its grip
+            local stretch = (rope.xp and rope.xp.strain or 0.0) * 100
+            DrawDebugText(0.01, y, ('  XPBD %d substeps | Tension O:%.2f T:%.2f kN | Stretch %.1f%% | At grip O:%.2fs T:%.2fs'):format(
+                Rope.Xpbd.Passes(), (rope.originTension or 0) / 1000, (rope.tailTension or 0) / 1000, stretch,
+                rope.originGripFor or 0, rope.tailGripFor or 0))
+            y = y + spacing
+        elseif rope.debugRopeLength then
             DrawDebugText(0.01, y, ('  Len:%.2fm | Along:%.2fm | Ends:%.2fm | Straight:%.0f%% | Over:%.2fm'):format(
                 rope.debugRopeLength or 0, rope.debugActualLength or 0, rope.debugDistance or 0,
                 (rope.debugStraightness or 0) * 100, rope.debugOverstretch or 0))

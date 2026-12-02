@@ -10,6 +10,8 @@
 -- one that joins or comes near later too.
 -- What a rope bumps into (props, cars, people) is read where its checks run (client/collision.lua), so a change
 -- counts at once, for ropes already out too. The map is always checked: there is no setting for it.
+-- The rope engine (Physics.Solver: classic or XPBD) and each engine's own settings are read every step, so a change
+-- counts at once, and a rope already out switches engine where it is. Each engine's rows show only while it is picked.
 
 -- The gap between two nodes is worked out from the length and the count (config.lua): again when either changes.
 local function relink()
@@ -43,6 +45,77 @@ Whip.configPage({
             { key = 'Physics.MaxFps', type = 'int', min = 0, max = 500, step = 10, unit = 'a second',
               label = 'Rope physics: most updates',
               help = '0: once every frame, so the rope moves in time with the hands, cars and bodies on it. A cap (120, say) saves a little on a very fast PC: past it, the rope moves every few frames. Under 60 fps, each frame is worked out in steps of 1/60 s.' },
+        } },
+        { label = 'Rope engine', settings = {
+            { key = 'Physics.Solver', type = 'enum', label = 'Rope engine',
+              options = {
+                  { value = 'classic', label = 'Classic' },
+                  { value = 'xpbd', label = 'XPBD (real masses, real tension)' },
+              },
+              help = 'How ropes are worked out. Classic: the original. The rope is pulled to length by repeated passes, and how hard it pulls a car is a separate tuned model (a spring curve, a backstop and a pull back). XPBD: the rope and the cars or props it is tied to are solved together with their real masses, so the pull, the stretch limit, the snap when it is let go and its tension all come out of the one solve; a hand holds with a grip, and a rope can be set to snap past its strength. XPBD is the stiffer rope for the same cost. Every player uses the engine set here, and ropes already out switch over where they are. Each engine\'s own settings show below while it is the one picked.' },
+            { key = 'Physics.Damping', type = 'number', min = 0.9, max = 1, step = 0.005, label = 'Air (both engines)',
+              help = 'The share of its speed a rope keeps each 1/60 s as it swings through the air. 1: it swings for ever; 0.99: it settles in a few seconds; 0.95: it barely swings.' },
+
+            -- Classic
+            { key = 'Physics.ConstraintIterations', type = 'int', min = 4, max = 64, label = 'Passes a step',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'How many times each step the rope is pulled back to its length. More: a stiffer rope that stretches less under a load, at a cost on every player near it.' },
+            { key = 'Coupling.ElasticStretch', type = 'number', min = 0.01, max = 0.5, step = 0.01, label = 'Easy stretch',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'How far past its length a rope stretches easily (0.15: 15%), pulling up to Pull at the easy stretch. Past it, it pulls much harder. Holding a rope stretched this far behind a car going away drags you.' },
+            { key = 'Coupling.ElasticPull', type = 'number', min = 0, max = 30, step = 0.5, unit = 'm/s²', label = 'Pull at the easy stretch',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'How hard a rope stretched to its easy stretch pulls, as the speed it gives a 1.5 t car each second.' },
+            { key = 'Coupling.StiffPull', type = 'number', min = 0, max = 100, step = 1, unit = 'm/s² a metre', label = 'Pull past it',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'How much harder it pulls for every metre past its easy stretch.' },
+            { key = 'Coupling.MaxStretch', type = 'number', min = 0.5, max = 3, step = 0.1, label = 'Backstop',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'How far past its length (1: twice as long) a rope stretches before it stops the ends getting further apart at all.' },
+            { key = 'Coupling.PullBack', type = 'bool', label = 'Draws its ends back to slack',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'A stretched rope nothing holds open draws what it is tied to back until it is slack again. Off: it stays stretched.' },
+            { key = 'Physics.EnergyStorageEnabled', type = 'bool', label = 'Snaps back when let go',
+              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              help = 'A taut rope let go springs back a little.' },
+
+            -- XPBD
+            { key = 'Xpbd.Substeps', type = 'int', min = 2, max = 32, label = 'Substeps',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'How many substeps each step is cut into. More: a stiffer, steadier rope, at a cost on every player near it. 8 costs about what Classic does; 4 is as stiff as Classic at under half its cost.' },
+            { key = 'Xpbd.RopeMass', type = 'number', min = 0.1, max = 10, step = 0.1, unit = 'kg a metre', label = 'Rope weight',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'What the rope itself weighs. It sags and swings by its weight; a heavier rope settles calmer.' },
+            { key = 'Xpbd.Stretch', type = 'number', min = 0.01, max = 0.5, step = 0.01, label = 'Stretch',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'How far the rope stretches at its rated pull (0.10: 10%), and in proportion below it. A tow strap stretches about 5 to 15%. Lower: stiffer.' },
+            { key = 'Xpbd.RatedPull', type = 'number', min = 1000, max = 200000, step = 1000, unit = 'N', label = 'Rated pull',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'The pull (newtons) at which the rope stretches by Stretch. 30000 N: about what it takes to hold a 3 t truck on a steep hill. Higher: stiffer.' },
+            { key = 'Xpbd.HardStretch', type = 'number', min = 0, max = 1, step = 0.05, label = 'Hard stop',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'Past this stretch (0.25: 25% longer than it is) the rope gives no more: it holds what it is tied to there, as hard as it takes. A resource\'s rope with a length of its own (a pump\'s hose) uses that.' },
+            { key = 'Xpbd.Damping', type = 'number', min = 0, max = 1, step = 0.05, label = 'Bounce damping',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'How much of a stretch\'s bounce the rope swallows each 1/60 s. 0: a towed car bounces on it like a spring; 1: dead, no bounce at all. The yank of a tow taking up its slack, and the spring back when it is let go, both die by this.' },
+            { key = 'Xpbd.Bend', type = 'number', min = 0, max = 1, step = 0.05, label = 'Stiffness to bending',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = '0: a floppy rope. 1: a stiff cable or a hose that keeps its curve.' },
+            { key = 'Xpbd.HangMass', type = 'number', min = 20, max = 200, step = 5, unit = 'kg', label = 'A hanging player weighs',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'What a player hanging off a rope weighs to it: the rope sags and pulls on its ends by this.' },
+            { key = 'Xpbd.Grip', type = 'number', min = 200, max = 20000, step = 100, unit = 'N', label = 'Hand grip',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'The most a player\'s hand holds a rope with. A car or prop pulled by hand gets at most this (3000 N moves a 1.5 t car at 2 m/s² on the flat). Pulled harder than the grip for a moment, the rope leaves the hand, or drags the player behind a car going away (Dragged along by a car, below).' },
+            { key = 'Xpbd.MaxAcceleration', type = 'number', min = 10, max = 300, step = 5, unit = 'm/s²', label = 'Hardest yank',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'The most one step\'s pull may speed up a car or prop, whatever the rope wants: a safety net so the game is never handed a kick it cannot take. A harder yank is spread over a few frames instead.' },
+            { key = 'Xpbd.Breaking', type = 'bool', label = 'Ropes snap past their strength',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'A rope pulled harder than Breaks at snaps: the end on the car or prop pulling it comes loose, for everyone.' },
+            { key = 'Xpbd.BreakAt', type = 'number', min = 5000, max = 500000, step = 5000, unit = 'N', label = 'Breaks at',
+              shownWhen = { path = 'Physics.Solver', equals = 'xpbd' },
+              help = 'How hard a rope must be pulled to snap, while Ropes snap past their strength is on. A tow taking up its slack fast can briefly pull many times what the tow itself needs: 120000 N lets ordinary tows be, and snaps a rope yanked by a fast car.' },
         } },
         { label = 'What the rope bumps into', settings = {
             { key = 'WorldCollision.Props', type = 'bool', label = 'Props and objects',

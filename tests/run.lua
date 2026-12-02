@@ -328,9 +328,13 @@ test('classic_unchanged', function()
         print('  (skipped: set ROPE_BASE to a checkout of main)')
         return
     end
+    -- (io.popen runs through cmd.exe on Windows: a Git Bash path /c/... becomes C:/...)
+    local function native(path) return (path:gsub('^/(%a)/', '%1:/')) end
     local function trace(root)
-        local cmd = ('"%s" "%s/tests/trace.lua" "%s"'):format(arg[-1], HERE_ROOT, root)
+        local cmd = ('"%s" "%s/tests/trace.lua" "%s"'):format(native(arg[-1]), native(HERE_ROOT), native(root))
+        if package.config:sub(1, 1) == '\\' then cmd = '"' .. cmd .. '"' end
         local p = io.popen(cmd)
+        if not p then return '' end
         local out = p:read('a')
         p:close()
         return out

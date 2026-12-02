@@ -1,6 +1,6 @@
 -- Prints every node of a few classic-engine runs, to the last digit, for tests/run.lua's classic_unchanged.
 -- lua54 tests/trace.lua <resource dir>
-package.path = (arg[0]:gsub('[\/][^\/]*$', '')) .. '/?.lua;' .. package.path
+package.path = (arg[0]:gsub('[\\/][^\\/]*$', '')) .. '/?.lua;' .. package.path
 local H = require('harness')
 local vec = H.vec
 H.load(arg[1])
@@ -13,7 +13,7 @@ local function dump(rope)
     return table.concat(out, '|')
 end
 
--- A tow, a hanging rope with a player on it, and a rope dragged along the ground, all classic
+-- A tow, a rope between posts with a player hanging on it, and a rope dragged along the ground, all classic
 H.reset()
 H.config('classic')
 local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 10.0, engine = 4.0, netId = 1 })

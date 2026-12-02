@@ -14,7 +14,14 @@
 
     LETTING GO: a rope of whip_rope's own drops its end (as letting go by hand does). A resource's rope is the
     resource's to let go its own way: whip_rope:pulledFromHand (serverRopeId, which, resource) on this game.
+
+    THE XPBD ENGINE (Config.Physics.Solver = 'xpbd') knows the rope's real pull at the hand, so both are judged by it
+    instead of by the stretch: the hand pulls with at most Xpbd.Grip (client/xpbd.lua), and held at that grip for
+    GRIP_DRAG_S the player is dragged (the other end going away as above), for GRIP_LET_GO_S it leaves their hands.
 ]]
+
+local GRIP_DRAG_S = 0.25     -- s at the grip before a car going away drags the player (XPBD)
+local GRIP_LET_GO_S = 0.6    -- s at the grip before the rope leaves the hand (XPBD)
 
 local dragging = nil      -- the rope this player is being dragged by, while it lasts
 local dragAfter = {}      -- [serverRopeId] = no new ride on it before this game time (a resource that keeps the end)
@@ -127,16 +134,24 @@ function Rope.CheckHeldEnds()
         if rope.serverRopeId and rope.simulated ~= false then
             for _, which in ipairs({ 'origin', 'tail' }) do
                 if rope[which .. 'Type'] == 'held' and rope[which .. 'HeldBy'] == me then
-                    local _, easy = lengths(rope)
-                    local stretched = #(endPos(rope, 'tail') - endPos(rope, 'origin'))
+                    -- Pulled hard: classic by the stretch past its easy stretch, XPBD by the pull at the grip
+                    local strained, tooHard
+                    if Rope.Xpbd.On() then
+                        local atGrip = rope[which .. 'GripFor'] or 0.0
+                        strained, tooHard = atGrip >= GRIP_DRAG_S, atGrip >= GRIP_LET_GO_S
+                    else
+                        local _, easy = lengths(rope)
+                        local stretched = #(endPos(rope, 'tail') - endPos(rope, 'origin'))
+                        strained, tooHard = stretched > easy, stretched > easy + 1.0
+                    end
                     local entity = otherEntity(rope, which)
-                    if Config.Drag.Enabled ~= false and entity and stretched > easy
+                    if Config.Drag.Enabled ~= false and entity and strained
                         and now >= (dragAfter[rope.serverRopeId] or 0)
                         and goingAway(entity, endPos(rope, which)) > (tonumber(Config.Drag.MinSpeed) or 2.0) then
                         drag(rope, which, entity)
                         return
                     end
-                    if not (rope.opts and rope.opts.locked) and stretched > easy + 1.0 then
+                    if not (rope.opts and rope.opts.locked) and tooHard then
                         letGo(rope, which, 'The rope was pulled out of your hands')
                         return
                     end

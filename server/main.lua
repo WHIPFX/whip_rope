@@ -190,6 +190,32 @@ local function onLost(source, _, ropeId, which)
     Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
 end
 
+-- A rope pulled past its strength snaps (the XPBD engine with Xpbd.Breaking: client/xpbd.lua). The end tied to a car or
+-- prop comes loose where it was tied, for everyone. Only a game near the rope that moves one of the things it is tied
+-- to may say so (it is the game that works out the pull on it); a refusal puts the rope back on its game.
+local function movedBy(source, e)
+    if e.type ~= 'vehicle' and e.type ~= 'object' then return false end
+    local netId = tonumber(e.netId) or 0
+    if netId <= 0 then return e.localTo == source end   -- a car only that game has
+    local entity = NetworkGetEntityFromNetworkId(netId)
+    return entity ~= 0 and DoesEntityExist(entity) and NetworkGetEntityOwner(entity) == source
+end
+
+local function onSnap(source, _, ropeId, which)
+    if Config.Physics.Solver ~= 'xpbd' or not (Config.Xpbd and Config.Xpbd.Breaking) then
+        return refuse(source, ropeId)
+    end
+    local rope = Ropes.all[ropeId]
+    if not rope then return refuse(source, ropeId) end
+    if Ropes.locked(rope) then return refuse(source, ropeId) end
+    local e = rope[which]
+    if e.type ~= 'vehicle' and e.type ~= 'object' then return refuse(source, ropeId) end
+    if not Ropes.near(source, rope) then return refuse(source, ropeId) end
+    if not movedBy(source, rope.origin) and not movedBy(source, rope.tail) then return refuse(source, ropeId) end
+    rope[which] = Ropes.loose(e)
+    Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
+end
+
 -- ============================================================================
 -- HANGING
 -- ============================================================================
@@ -398,6 +424,8 @@ Whip.register(function()
         coord('px'), coord('py'), coord('pz') }), onTieObject)
     -- An explosion can take several tied props at once
     SE('lost', { rateLimit = 250, burst = 10, onReject = correctOnReject, params = { ID, END } }, onLost)
+    -- A rope pulled past its strength (XPBD, Xpbd.Breaking): rare, one end at a time
+    SE('snap', { rateLimit = 500, burst = 2, onReject = correctOnReject, params = { ID, END } }, onSnap)
 
     SE('hang', {
         rateLimit = 500, burst = 3,

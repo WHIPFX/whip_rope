@@ -398,8 +398,8 @@ local function substep(rope, s, k)
     local from, to, step = 1, n - 1, 1
     if k % 2 == 0 then from, to, step = n - 1, 1, -1 end
     for i = from, to, step do
-        local g = (i == 1 and grip1) or (i == n - 1 and grip2) or nil
-        local dl, ux, uy, uz = distance(s, i, i + 1, link, alpha, SQUASH, g)
+        local budget = (i == 1 and grip1) or (i == n - 1 and grip2) or nil
+        local dl, ux, uy, uz = distance(s, i, i + 1, link, alpha, SQUASH, budget)
         if i == 1 and e1.role ~= 'loose' then onEnd(e1, dl, ux, uy, uz, 1.0, h) end
         if i == n - 1 and e2.role ~= 'loose' then onEnd(e2, dl, ux, uy, uz, -1.0, h) end
     end
@@ -440,11 +440,11 @@ local function substep(rope, s, k)
     -- THE TETHER: two held ends never further apart than the rope allows, elastic past its length, rigid past its hard
     -- stretch. A hand carries at most its grip.
     if s.tethered then
-        local g = grip1 or grip2
-        local dl, ux, uy, uz = distance(s, 1, n, s.L, s.L / s.EA, 0.0, g)
+        local budget = grip1 or grip2
+        local dl, ux, uy, uz = distance(s, 1, n, s.L, s.L / s.EA, 0.0, budget)
         onEnd(e1, dl, ux, uy, uz, 1.0, h)
         onEnd(e2, dl, ux, uy, uz, -1.0, h)
-        dl, ux, uy, uz = distance(s, 1, n, s.L * (1.0 + s.hard), 0.0, 0.0, g)
+        dl, ux, uy, uz = distance(s, 1, n, s.L * (1.0 + s.hard), 0.0, 0.0, budget)
         onEnd(e1, dl, ux, uy, uz, 1.0, h)
         onEnd(e2, dl, ux, uy, uz, -1.0, h)
     end
@@ -469,10 +469,10 @@ local function substep(rope, s, k)
             -- A hand damps within what is left of its grip
             local ei = (i == 1 and e1) or (i == n and e2) or nil
             local ej = (j == 1 and e1) or (j == n and e2) or nil
-            local g = (ei and ei.grip) or (ej and ej.grip)
-            if g then
-                if cut > g.left then cut = g.left elseif cut < -g.left then cut = -g.left end
-                g.left = g.left - math.abs(cut)
+            local budget = (ei and ei.grip) or (ej and ej.grip)
+            if budget then
+                if cut > budget.left then cut = budget.left elseif cut < -budget.left then cut = -budget.left end
+                budget.left = budget.left - math.abs(cut)
             end
             x[i], y[i], z[i] = x[i] + ux * cut * wi, y[i] + uy * cut * wi, z[i] + uz * cut * wi
             x[j], y[j], z[j] = x[j] - ux * cut * wj, y[j] - uy * cut * wj, z[j] - uz * cut * wj

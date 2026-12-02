@@ -72,6 +72,23 @@ exports('GetRopeEndEntity', function(id, which)
     return nil
 end)
 
+--- How hard the rope pulls at each end right now, in newtons, as this game works it out. With the XPBD engine
+--- (Config.Physics.Solver) it is the real tension through each end, at a hand or a post too; with Classic, what its
+--- pull model hands a car or prop tied there (0 at a hand, a post or the ground). false and why when there is no such
+--- rope on this game.
+---@param id number   the rope's id, as CreateRope gave it
+---@return table|false tension { origin = N, tail = N, engine = 'classic' | 'xpbd' }
+---@return string|nil why
+exports('GetRopeTension', function(id)
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    return {
+        origin = rope.originPullN or 0.0,
+        tail = rope.tailPullN or 0.0,
+        engine = Rope.Xpbd.On() and 'xpbd' or 'classic',
+    }
+end)
+
 --- Does this game run one of the rope's ends (and so say how it is pulled)? A car or networked prop it owns, or a
 --- hand that is this player's.
 local function runsAnEnd(rope)
