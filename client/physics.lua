@@ -954,16 +954,16 @@ function Rope.StepEnds(rope, deltaTime)
     WhipCost.stop('rope: step, ends + pull', cost)
 end
 
---- How many passes Rope.StepSolve takes in a step: classic's constraint passes, or XPBD's substeps (each read as the
---- settings page has them now).
-function Rope.SolvePasses()
-    if Rope.Xpbd.On() then return Rope.Xpbd.Passes() end
+--- How many passes Rope.StepSolve takes in a step of `dt`: classic's constraint passes, or XPBD's substeps for that
+--- long (each read as the settings page has them now).
+function Rope.SolvePasses(dt)
+    if Rope.Xpbd.On() then return Rope.Xpbd.Passes(dt) end
     return math.max(1, math.floor(tonumber(Config.Physics.ConstraintIterations) or Rope.Const.CONSTRAINT_ITERATIONS))
 end
 
 function Rope.UpdateRopePhysics(rope, deltaTime)
     Rope.StepBegin(rope, deltaTime)
-    Rope.StepSolve(rope, 1, Rope.SolvePasses())
+    Rope.StepSolve(rope, 1, Rope.SolvePasses(deltaTime))
     Rope.StepWorld(rope, deltaTime)
     Rope.StepEnds(rope, deltaTime)
 end

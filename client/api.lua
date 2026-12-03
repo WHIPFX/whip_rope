@@ -82,10 +82,11 @@ end)
 exports('GetRopeTension', function(id)
     local rope = Rope.GetRopeByServerId(tonumber(id))
     if not rope then return false, 'no such rope here' end
+    local xpbd = Rope.Xpbd.On()
     return {
-        origin = rope.originPullN or 0.0,
-        tail = rope.tailPullN or 0.0,
-        engine = Rope.Xpbd.On() and 'xpbd' or 'classic',
+        origin = (xpbd and rope.originTension or rope.originPullN) or 0.0,
+        tail = (xpbd and rope.tailTension or rope.tailPullN) or 0.0,
+        engine = xpbd and 'xpbd' or 'classic',
     }
 end)
 
@@ -135,8 +136,12 @@ exports('GetRopeState', function(id)
         length = length,
         span = span,
         stretch = length > 0 and span / length - 1.0 or 0.0,
-        origin = rope.originPullN or 0.0,
-        tail = rope.tailPullN or 0.0,
+        -- the pull on each end (N): XPBD's tension through it, classic's pull on what is tied there
+        origin = (Rope.Xpbd.On() and rope.originTension or rope.originPullN) or 0.0,
+        tail = (Rope.Xpbd.On() and rope.tailTension or rope.tailPullN) or 0.0,
+        -- what a car or prop there is pulled with (N), both engines
+        originPull = rope.originPullN or 0.0,
+        tailPull = rope.tailPullN or 0.0,
         tension = rope.debugTension or 0.0,
         nodeSpeed = n > 2 and math.sqrt(sum / (n - 2)) or 0.0,
         nodeSpeedMax = top,

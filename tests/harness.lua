@@ -137,7 +137,8 @@ function H.physics(dt)
                     e.throttle = want > 0.05 and 1.0 or (want < -0.05 and -1.0 or 0.0)
                 else
                     e.throttle = 0.0
-                    local decel = (e.handbrake and 7.0 or 0.25) * dt
+                    -- (brakes: a parked GTA vehicle nobody drives holds on its brakes whatever its handbrake says)
+                    local decel = (e.brakes or (e.handbrake and 7.0 or 0.25)) * dt
                     if math.abs(vf) <= decel then vf = 0.0 else vf = vf - decel * (vf > 0 and 1 or -1) end
                 end
                 local vz = v.z

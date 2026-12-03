@@ -133,11 +133,11 @@ Config.Physics = {
 }
 
 -- The XPBD engine (Physics.Solver = 'xpbd'; client/xpbd.lua, docs/xpbd.md). Classic's Coupling, MaxStretch, pull back,
--- snap-back and hanging weight are not used by it: each is something this solve works out itself. All on the settings
--- page, shown while XPBD is the engine.
+-- snap-back and hanging weight are not used by it: it has its own of each, on the settings page, shown while XPBD is
+-- the engine. Cars and props are pulled with a force, as classic pulls them (GTA's brakes, tyres and engine are its own).
 Config.Xpbd = {
-    -- How many substeps each step (1/60 s at most) is cut into. More: a stiffer, steadier rope that costs more on every
-    -- game near it. 8 is about classic's cost; 4 is classic's stiffness at under half the cost.
+    -- How many substeps a 1/60 s of rope is cut into (a step at 300 fps is a fifth of that, and takes two). More: a
+    -- steadier rope that costs more on every game near it.
     Substeps = 8,
 
     -- The rope's own weight (kg a metre). It sags and swings by it; a heavy rope settles calmer.
@@ -155,8 +155,9 @@ Config.Xpbd = {
     -- to a car), and nothing is pushed: every push wakes a parked car and lets its handbrake off. Classic's floor.
     MinPull = 75.0,
 
-    -- Past this stretch it gives no more (0.35: 35% longer than it is): it holds what it is tied to there, as hard as
-    -- it takes. A resource's rope with a hard length (opts.maxStretch, a pump's hose) uses that instead.
+    -- Past this stretch (0.35: 35% longer than it is) a backstop holds it: the speed its ends open at is taken out, up to
+    -- half as hard again as its hardest pull (a car hitting it fast runs a little past). A resource's rope with a hard
+    -- length (opts.maxStretch, a pump's hose) uses that instead.
     HardStretch = 0.35,
 
     -- How much of its own wobble the rope swallows each 1/60 s (0: it bounces like a spring; 1: dead).
@@ -181,9 +182,10 @@ Config.Xpbd = {
     -- (pulled harder than that), the rope leaves the hand, or drags the player (Config.Drag).
     Grip = 3000.0,
 
-    -- The most one step's pull may speed up a car or prop (m/s²), whatever the rope wants: a safety net so GTA is never
-    -- handed a kick it cannot take. A hard yank is spread over a few frames instead.
-    MaxAcceleration = 80.0,
+    -- The hardest the rope pulls (m/s²): this on the lighter of the two things it pulls (the other while it moves
+    -- freely), never less than a 1.5 t car's worth (classic's Coupling.MaxAcceleration). A light car can never drag a
+    -- braked truck, nor be flung by one.
+    MaxAcceleration = 20.0,
 
     -- Pulled past BreakAt newtons, the rope snaps: the end on the thing pulling it comes loose, for everyone.
     Breaking = false,

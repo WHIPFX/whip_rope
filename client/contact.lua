@@ -612,7 +612,7 @@ function Rope.StepTogether(ropes, dt, report)
     local together = {}
     for _, rope in ipairs(nearby) do together[rope] = true end
 
-    local passes = Rope.SolvePasses()
+    local passes = Rope.SolvePasses(dt)
     for key, rope in pairs(live) do
         if not together[rope] then
             local ok, err = pcall(Rope.StepSolve, rope, 1, passes)

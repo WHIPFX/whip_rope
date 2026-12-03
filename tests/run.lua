@@ -267,6 +267,50 @@ test('truck_snag_and_tow', function()
         fmt(x.tow.longest), fmt(c.tow.longest)))
 end)
 
+test('braked_truck', function()
+    -- What the game showed (3 Dec): a strong car on a rope to a parked Benson. GTA holds a parked truck on its brakes
+    -- (about 8 m/s², whatever its handbrake), and classic, rightly, cannot move it. XPBD's first version solved the
+    -- truck as a free mass: the rope ran past its hard stop, the solve threw ever bigger kicks (3 billion N read), the
+    -- truck was dragged and the car spun out. Now: the truck stays, the pull stays within its ceiling, the rope within
+    -- its hard stretch (a car hitting it fast runs a little past: never further than classic's), and the car is held
+    -- back, never flung.
+    local classicLongest = nil
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine)
+        local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 12.0, engine = 6.0,
+            mass = 1400.0, netId = 1 })
+        local b = H.addVehicle({ pos = vec(0, -3, 0.7), heading = math.pi, mass = 7000.0, netId = 2, brakes = 8.0 })
+        local rope = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) } })
+        local b0 = H.entity(b).pos
+        local longest, most, yank, lastV = 0.0, 0.0, 0.0, nil
+        H.run(7.0, 60, function()
+            local d = #(GetOffsetFromEntityInWorldCoords(a, 0, -2.2, 0) - GetOffsetFromEntityInWorldCoords(b, 0, 2.2, 0))
+            if d > longest then longest = d end
+            most = math.max(most, rope.originPullN or 0, rope.tailPullN or 0, rope.originTension or 0, rope.tailTension or 0)
+            local v = H.entity(a).vel
+            if lastV then
+                local back = -((v - lastV) * 60).y   -- the car drives toward -y: a pull back is +y
+                if -back > yank then yank = -back end
+            end
+            lastV = v
+        end)
+        local L = H.natural(rope)
+        local truckMoved = #(H.entity(b).pos - b0)
+        print(('  %-7s truck moved %s m, rope at most %s m (%s%%), hardest pull %s N, car pulled back at most %s m/s²'):format(
+            engine, fmt(truckMoved), fmt(longest), fmt((longest / L - 1) * 100), fmt(most), fmt(yank)))
+        check(H.finite(rope), engine .. ': finite')
+        if engine == 'classic' then classicLongest = longest end
+        if engine == 'xpbd' then
+            check(truckMoved < 0.5, 'xpbd: the braked truck stays (' .. fmt(truckMoved) .. ' m)')
+            check(most < 70000, 'xpbd: the pull stays within its ceiling (' .. fmt(most) .. ' N)')
+            check(longest <= classicLongest + 0.05, ('xpbd: the rope stretches no further than classic\'s (%s m, classic %s m)'):format(
+                fmt(longest), fmt(classicLongest)))
+            check(yank < 35, 'xpbd: the car is held back, never flung (' .. fmt(yank) .. ' m/s²; the first version 74)')
+        end
+    end
+end)
+
 test('frame_rates', function()
     local speeds = {}
     for _, fps in ipairs({ 30, 60, 144 }) do
@@ -386,17 +430,30 @@ test('ground_drag', function()
 end)
 
 test('performance', function()
+    -- A rope between posts, stepped as the game steps it at 60 and at 300 fps (the game seen on 3 Dec ran at about 300:
+    -- XPBD cut every step into 8 substeps whatever its length, 2400 a second, and cost more than classic). Now a step's
+    -- substeps follow its length: the cost a second stays put whatever the frame rate.
+    local perSecond = {}
     for _, engine in ipairs({ 'classic', 'xpbd' }) do
-        H.reset()
-        H.config(engine)
-        local rope = H.rope({ origin = { fixed = vec(0, 0, 5) }, tail = { fixed = vec(5, 0, 5) } })
-        local steps = 3000
-        local t0 = os.clock()
-        for _ = 1, steps do Rope.UpdateRopePhysics(rope, 1 / 60) end
-        local us = (os.clock() - t0) / steps * 1e6
-        print(('  %-7s %s us a step (%s passes)'):format(engine, fmt(us), Rope.SolvePasses()))
-        check(H.finite(rope), engine .. ': finite')
+        perSecond[engine] = {}
+        for _, fps in ipairs({ 60, 300 }) do
+            H.reset()
+            H.config(engine)
+            local rope = H.rope({ origin = { fixed = vec(0, 0, 5) }, tail = { fixed = vec(5, 0, 5) } })
+            local steps = fps * 10
+            local t0 = os.clock()
+            for _ = 1, steps do Rope.UpdateRopePhysics(rope, 1 / fps) end
+            local spent = os.clock() - t0
+            perSecond[engine][fps] = spent / 10 * 1000
+            print(('  %-7s %3d fps: %s us a step (%s passes), %s ms of every second'):format(engine, fps,
+                fmt(spent / steps * 1e6), Rope.SolvePasses(1 / fps), fmt(perSecond[engine][fps])))
+            check(H.finite(rope), engine .. ' at ' .. fps .. ' fps: finite')
+        end
     end
+    check(perSecond.xpbd[300] < perSecond.classic[300], ('xpbd at 300 fps costs less than classic (%s ms a second, classic %s)'):format(
+        fmt(perSecond.xpbd[300]), fmt(perSecond.classic[300])))
+    check(perSecond.xpbd[300] < perSecond.xpbd[60] * 2.5, ('xpbd at 300 fps costs little more than at 60 (%s ms a second, at 60 %s)'):format(
+        fmt(perSecond.xpbd[300]), fmt(perSecond.xpbd[60])))
 end)
 
 test('settings_page', function()
