@@ -83,6 +83,10 @@ end
 -- would end up.
 local REST_MOVE = 0.01     -- m: no node further than this from where it was...
 local REST_AFTER = 1500    -- ms: ...this long ago, and the rope rests
+-- ...or than this for a rope taut or pulling (XPBD, nobody driving either end): a parked car pulled on its brakes rocks
+-- a few millimetres on its springs every frame it is pulled, and the taut rope with it (in game, 3 Dec: its middle
+-- swayed ±5 mm, and it never rested). Resting, it pulls nothing, and the car settles; an end that moves wakes it.
+local REST_MOVE_TAUT = 0.03
 local REST_ANCHOR = 0.01   -- m an end may move before a resting rope wakes
 local REST_NEAR = 0.5      -- m between a resting rope's box and a stepping rope's that wakes it
 local REST_LOOK_MS = 100   -- ms between looks at whether a stepping rope may rest
@@ -128,8 +132,9 @@ local function mayRest(rope)
                 return false, 'it pulls a car someone drives'
             end
         end
+        return true, nil, true
     end
-    return true
+    return true, nil, false
 end
 
 --- A rope's box, `pad` metres all round, into `out` ({ x0, y0, z0, x1, y1, z1 }).
@@ -168,11 +173,12 @@ end
 --- Each frame a rope steps: free to rest, and no node further than REST_MOVE from where it was REST_AFTER ago (a
 --- snapshot taken when it last moved more, rope.restSnap), it rests.
 local function noteRest(rope, now)
-    local may, why = mayRest(rope)
+    local may, why, taut = mayRest(rope)
     if not may then rope.stillSince, rope.restWhy = nil, why return end
     local nodes, snap = rope.nodes, rope.restSnap
     if rope.stillSince and snap and #snap == #nodes then
-        local lim2 = REST_MOVE * REST_MOVE
+        local lim = taut and REST_MOVE_TAUT or REST_MOVE
+        local lim2 = lim * lim
         for i = 1, #nodes do
             local p, q = nodes[i].position, snap[i]
             local dx, dy, dz = p.x - q.x, p.y - q.y, p.z - q.z
