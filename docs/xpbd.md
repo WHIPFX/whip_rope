@@ -21,6 +21,11 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    is by now, on the line the two games share). The rope's own nodes weigh Xpbd.RopeMass per metre; the node a player
    hangs from weighs Xpbd.HangMass more.
 2. **Substeps**: Xpbd.Substeps for every 1/60 s of the step, at least one (at 300 fps a step takes two, not eight).
+   The solve steps by an **eased time** (X.StepTime): a tenth of the way to each frame's own time each frame, never
+   more than half as much again from it, the same for every rope that frame. With one pass of each constraint a
+   substep, a taut rope's sag depends on the substep's length: stepped at each frame's own time, a game's jittering
+   frame times made a rope taut between two parked cars buzz (in game 0.3-0.9 m/s frame to frame; offline, still
+   posts, 0 m/s at a steady 264 fps, 0.26 m/s with frames of 220 to 310 fps, 0.03 eased).
    Gravity and the air's damping, then every constraint once, each with its own compliance (1 / stiffness), as stiff
    as the pull curve (below) is at the present stretch:
    - **links**: each link resists stretching with compliance link / EA and squashing only a little (a rope, not a

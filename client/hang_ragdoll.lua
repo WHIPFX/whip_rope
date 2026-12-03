@@ -9,8 +9,11 @@
       THE TIE      an invisible anchor at the rope's node, the ragdolled stand-in tied to it by its right hand
                    (AttachEntityToEntityPhysically). The anchor's COLLISION STAYS ON: with it off an object has no
                    physics body, and the tie pulls the body to 0, 0, 0 under the map.
-      THE POINT    PlayerHang.Point: 'frozen' (the anchor put at the node every frame: the steadiest) or 'driven'
-                   (a heavy anchor with no gravity, its speed set to reach the node each frame).
+      THE POINT    PlayerHang.Point: 'frozen' (the anchor put at the node every frame, and given the node's speed: the
+                   steadiest) or 'driven' (its speed set to reach the node each frame). Either way a heavy anchor with
+                   no gravity. (Frozen in place, an anchor put somewhere new each frame has no speed: the tie braked the
+                   body to a stop each frame and dragged it along by where it was alone. Under a flying chopper the hand
+                   tore off the rope from 14 m/s (classic) or 27 m/s (XPBD), in game 3 Dec.)
       THE HAND     PlayerHang.Hand: 'free' (a ball joint: it turns about the rope), 'settle' (free until the arm has
                    swung up the rope and the hand stops turning, then locked at that natural angle) or 'locked' (as
                    it is the moment it is tied: the arm still hanging down from standing, so the wrist kinks).
@@ -30,6 +33,7 @@ local R_HAND = 57005               -- SKEL_R_Hand
 local KEEP_MS = 60000              -- each ragdoll asked for this long (its timer reset every frame besides)
 local NM_RESEND_MS = 400           -- the grab sent again this often (the rope moves)
 local DRIVE_MAX = 25.0             -- m/s: the fastest a driven anchor is sent
+local CARRY_MAX = 150.0            -- m/s: a held anchor's node moving faster than this jumped (laid out afresh): no speed
 local ANCHOR_MASS = 2000.0         -- kg: a driven anchor the body does not drag down
 local SETTLE_STILL_DEG = 1.5       -- 'settle': the hand turning less than this a frame...
 local SETTLE_STILL_FRAMES = 8      -- ...this many frames in a row
@@ -102,23 +106,20 @@ end
 
 -- ---- the anchor, and the rope's view of it ----
 
-local function makeAnchor(p, driven)
+--- The anchor at `p`: invisible, heavy, no gravity, moving (both points: THE POINT, above).
+local function makeAnchor(p)
     if not Whip.core:LoadModel(ANCHOR_MODEL, 3000) then return nil end
     local anchor = CreateObject(ANCHOR_MODEL, p.x, p.y, p.z, false, false, false)
     SetModelAsNoLongerNeeded(ANCHOR_MODEL)
     if not DoesEntityExist(anchor) then return nil end
     SetEntityVisible(anchor, false, false)
-    if driven then
-        FreezeEntityPosition(anchor, false)
-        SetEntityDynamic(anchor, true)
-        SetEntityHasGravity(anchor, false)
-        if SetObjectPhysicsParams then
-            pcall(SetObjectPhysicsParams, anchor, ANCHOR_MASS, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0)
-        end
-        ActivatePhysics(anchor)
-    else
-        FreezeEntityPosition(anchor, true)
+    FreezeEntityPosition(anchor, false)
+    SetEntityDynamic(anchor, true)
+    SetEntityHasGravity(anchor, false)
+    if SetObjectPhysicsParams then
+        pcall(SetObjectPhysicsParams, anchor, ANCHOR_MASS, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0, -1.0)
     end
+    ActivatePhysics(anchor)
     return anchor
 end
 
@@ -145,7 +146,7 @@ function Rope.HangRig.start(cloneData, rope, nodePos)
     local ped = cloneData.ped
     if not DoesEntityExist(ped) then return nil, 'no stand-in' end
     local driven = cfg().Point == 'driven'
-    local anchor = makeAnchor(nodePos, driven)
+    local anchor = makeAnchor(nodePos)
     if not anchor then return nil, 'no anchor' end
     -- Let go while the anchor's model loaded (Rope.DeletePlayerClone): never tie a body nobody hangs any more
     if cloneData.gone then
@@ -209,19 +210,29 @@ function Rope.HangRig.update(cloneData, nodePos)
     end
 
     -- The point
-    local at = GetEntityCoords(anchor)
     if rig.driven then
-        local v = (nodePos - at) / math.max(GetFrameTime(), 0.008)
+        local v = (nodePos - GetEntityCoords(anchor)) / math.max(GetFrameTime(), 0.008)
         local speed = #v
         if speed > DRIVE_MAX then v = v * (DRIVE_MAX / speed) end
         SetEntityVelocity(anchor, v.x, v.y, v.z)
-        if rig.locked and rig.anchorRot then
-            SetEntityRotation(anchor, rig.anchorRot.x, rig.anchorRot.y, rig.anchorRot.z, 2, false)
-            if SetEntityAngularVelocity then SetEntityAngularVelocity(anchor, 0.0, 0.0, 0.0) end
+    else
+        -- Held on the node, moving as the node moves (from where it was last frame), so the tie carries the body along
+        -- at the rope's speed rather than braking it each frame
+        local last, dt = rig.lastNode, GetFrameTime()
+        local vx, vy, vz = 0.0, 0.0, 0.0
+        if last and dt > 0.0 then
+            vx, vy, vz = (nodePos.x - last.x) / dt, (nodePos.y - last.y) / dt, (nodePos.z - last.z) / dt
+            if vx * vx + vy * vy + vz * vz > CARRY_MAX * CARRY_MAX then vx, vy, vz = 0.0, 0.0, 0.0 end
         end
-    elseif #(nodePos - at) > 0.005 then
+        rig.lastNode = nodePos
         SetEntityCoordsNoOffset(anchor, nodePos.x, nodePos.y, nodePos.z, false, false, false)
+        SetEntityVelocity(anchor, vx, vy, vz)
     end
+    -- (Its turn held: a hand locked at an angle keeps it; a free hand's anchor is never spun by the body)
+    if rig.locked and rig.anchorRot then
+        SetEntityRotation(anchor, rig.anchorRot.x, rig.anchorRot.y, rig.anchorRot.z, 2, false)
+    end
+    if SetEntityAngularVelocity then SetEntityAngularVelocity(anchor, 0.0, 0.0, 0.0) end
 
     -- 'settle': locked once the hand has stopped turning (or SETTLE_MAX_MS)
     if rig.settling then

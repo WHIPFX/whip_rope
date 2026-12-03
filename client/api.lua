@@ -206,6 +206,7 @@ exports('GetHangState', function()
         ownBody = Rope.HangOwnBody == true,
         body = c and c.ped or false,
         tied = rig and rig.tied == true or false,
+        point = rig and (rig.driven and 'driven' or 'frozen') or false,
         rearmed = rig and rig.rearmed or 0,
         retied = rig and rig.retied or 0,
     }

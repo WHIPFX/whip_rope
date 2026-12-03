@@ -118,7 +118,38 @@ end
 function X.Passes(dt)
     local per = math.floor(math.max(1, math.min(64, num(Config.Xpbd and Config.Xpbd.Substeps, 8))))
     if not dt or dt <= 0 then return per end
-    return math.max(1, math.min(64, math.floor(per * dt / REF_DT + 0.5)))
+    return math.max(1, math.min(64, math.floor(per * X.StepTime(dt) / REF_DT + 0.5)))
+end
+
+-- THE SOLVE'S STEP TIME, EASED. A game's frame times jitter (one 3.6 ms, the next 4.4), and with one pass of each
+-- constraint a substep the solve is a little softer the longer its substep: a taut rope's sag changed with every frame's
+-- time, and a rope taut between two parked cars buzzed (in game, 3 Dec: its nodes 0.3 to 0.9 m/s frame to frame, a
+-- few millimetres up and down; offline, still posts, 0 m/s at a steady 264 fps and 0.3 to 0.45 m/s with a game's
+-- jitter). The solve steps each frame by an eased time instead: EASE of the way to the frame's own each frame, never
+-- more than STEP_BAND from it, the same for every rope that frame (ropes against each other step together). The rope
+-- still steps every frame, its ends where they are now, and keeps to real time on average.
+local EASE, STEP_BAND = 0.1, 0.5
+local easedDt, easedFrame, easedFrom = nil, -2, nil
+
+--- The time the solve steps by for a step of `dt` this frame (every rope's, every step of it).
+function X.StepTime(dt)
+    local frame = Rope.Frame or 0
+    if frame == easedFrame then
+        -- (Every step of a frame is as long: main.lua cuts it evenly. One of another length the same frame is a tool's
+        -- or a test's question: as it comes, the eased time left alone.)
+        if dt == easedFrom then return easedDt end
+        return dt
+    end
+    local e
+    if easedDt and frame == easedFrame + 1 then
+        e = easedDt + (dt - easedDt) * EASE
+        local lo, hi = dt / (1.0 + STEP_BAND), dt * (1.0 + STEP_BAND)
+        if e < lo then e = lo elseif e > hi then e = hi end
+    else
+        e = dt   -- (the first step, or after frames without one: as it comes)
+    end
+    easedDt, easedFrame, easedFrom = e, frame, dt
+    return e
 end
 
 -- The per-rope solve state: rope.xp. Scalar arrays (positions, last positions, speeds, inverse masses) so the inner
@@ -255,7 +286,7 @@ function X.Begin(rope, dt)
     local n = s.n
     s.dt, s.cfg = dt, cfg
     s.substeps = X.Passes(dt)
-    s.h = dt / s.substeps
+    s.h = X.StepTime(dt) / s.substeps
     s.pending = false
 
     -- People walking through it and explosions push the nodes (their push becomes speed below)

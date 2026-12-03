@@ -333,7 +333,8 @@ Config.PlayerHang = {
     -- The hand on the rope: 'free' (it can turn about the rope), 'settle' (free until the arm has swung up the rope,
     -- then held at that angle) or 'locked' (held at its angle the moment it grabs: the wrist can kink)
     Hand = 'free',
-    -- The point on the rope it hangs from: 'frozen' (put on the rope every frame) or 'driven' (pushed after it, looser)
+    -- The point on the rope it hangs from: 'frozen' (put on the rope every frame, moving as the rope there moves) or
+    -- 'driven' (pushed after it, looser, at most 25 m/s)
     Point = 'frozen',
     -- Which bone number of the hand the hold uses: 'ped' or 'ragdoll'. 'ped' is right; 'ragdoll' is there to try.
     TieBone = 'ped',
