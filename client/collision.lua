@@ -255,28 +255,38 @@ function Rope.WorldFlags(rope)
 end
 -- A node moving sideways looks WALL_LOOK ahead for a wall; a clear look serves while it goes on the same way (within
 -- WALL_SAME_WAY, WALL_DRIFT across and up or down), until a wall past its reach could be within wallOffset of it
-local WALL_LOOK = 0.15
+local WALL_LOOK = 0.30         -- (a clear look serves over 22 cm: at 300 fps and 10 m/s, eight frames)
 local WALL_MARGIN = 0.02
 local WALL_DRIFT = 0.02
 local WALL_SAME_WAY = 0.98
 -- A node resting where it was last probed reuses that ground for this many 1/60 s steps (as long, at any rate)
 local GROUND_REUSE_STEPS = 8
 local GROUND_REUSE_MOVE = 0.05   -- metres it may have slid since
+local GROUND_MISS_DRIFT = 0.01   -- metres up or down a node that found no ground may drift and still find none
 
 -- The ground under a node: a probe, or the last one's answer while the node rests where it was. `ignore`: an entity
 -- the probe looks through (the rope's probeIgnore). `r`: this step in 1/60 s steps.
 local function groundUnder(node, x, y, z, flags, ignore, r)
     local g = node.ground
-    if g and g.steps > 0 and math.abs(x - g.x) < GROUND_REUSE_MOVE and math.abs(y - g.y) < GROUND_REUSE_MOVE
-        and z < g.z + 0.2 and z > g.z - 0.2 then
-        g.steps = g.steps - 1
-        return g.hit, g.z
+    if g and g.steps > 0 and math.abs(x - g.x) < GROUND_REUSE_MOVE and math.abs(y - g.y) < GROUND_REUSE_MOVE then
+        if g.hit then
+            if z < g.z + 0.2 and z > g.z - 0.2 then
+                g.steps = g.steps - 1
+                return true, g.z
+            end
+        elseif z < g.at + GROUND_MISS_DRIFT and z > g.at - GROUND_MISS_DRIFT then
+            -- Nothing within 20 cm of it there last time, and it has hardly moved since: nothing there now. (A rope
+            -- held up off the ground, taut or hanging, cast a ray from every checked node every step and found nothing
+            -- each time.) Any ground the band it has drifted out of could hold would be too far below it to touch.
+            g.steps = g.steps - 1
+            return false, g.z
+        end
     end
     local hit, hitPos = SyncProbe(x, y, z + 0.2, x, y, z - 0.2, flags, ignore or 0)
     if not g then g = {}; node.ground = g end
-    g.x, g.y, g.hit = x, y, hit
+    g.x, g.y, g.hit, g.at = x, y, hit, z
     g.z = hit and hitPos.z or z
-    g.steps = hit and math.max(1, math.floor(GROUND_REUSE_STEPS / r + 0.5)) or 0
+    g.steps = math.max(1, math.floor(GROUND_REUSE_STEPS / r + 0.5))
     return hit, g.z
 end
 

@@ -85,6 +85,7 @@ local REST_MOVE = 0.01     -- m: no node further than this from where it was...
 local REST_AFTER = 1500    -- ms: ...this long ago, and the rope rests
 local REST_ANCHOR = 0.01   -- m an end may move before a resting rope wakes
 local REST_NEAR = 0.5      -- m between a resting rope's box and a stepping rope's that wakes it
+local REST_LOOK_MS = 100   -- ms between looks at whether a stepping rope may rest
 local ENDS = { 'origin', 'tail' }
 
 local function hungFrom(rope)
@@ -308,9 +309,13 @@ CreateThread(function()
                     if ok then ok, err = pcall(Rope.UpdateHangingVisuals, rope) end
                     if not ok then report(ropeKey, 'drawing it', err) end
                     WhipCost.stop('rope: frame, drawing', cost)
-                    -- Drawn where it lies: still long enough, it rests from the next frame
-                    ok, err = pcall(noteRest, rope, now)
-                    if not ok then report(ropeKey, 'the rest check', err) end
+                    -- Drawn where it lies: still long enough, it rests from the next frame. Looked at ten times a second,
+                    -- not every frame: resting asks for REST_AFTER of stillness, and a look compares every node
+                    if now >= (rope.restLookAt or 0) then
+                        rope.restLookAt = now + REST_LOOK_MS
+                        ok, err = pcall(noteRest, rope, now)
+                        if not ok then report(ropeKey, 'the rest check', err) end
+                    end
                 end
             end
 

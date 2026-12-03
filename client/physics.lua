@@ -137,21 +137,31 @@ local function ResolveEndAnchor(rope, which)
 end
 Rope.ResolveEndPoint = ResolveEndAnchor
 
+-- Each end's own field names, made once: a step looks them up dozens of times, and `which .. 'Type'` made the string
+-- afresh each time. Rope.EndKey[which].Type is 'originType' or 'tailType'.
+local END_FIELDS = { 'Type', 'HeldBy', 'Position', 'Entity', 'Offset', 'Anchor', 'ObjectActivated', 'NetId', 'Mass',
+    'StillPos', 'MovedAt', 'PullN', 'PullDir', 'HeldUntil', 'Tension', 'GripFor', 'XpCoupleType', 'XpGraceUntil' }
+local KEY = { origin = {}, tail = {} }
+for which, t in pairs(KEY) do
+    for _, f in ipairs(END_FIELDS) do t[f] = which .. f end
+end
+Rope.EndKey = KEY
+
 --- ResolveEndAnchor, cached once per frame (keyed on Rope.Frame and what the end is tied to).
 local function anchorThisFrame(rope, which)
-    local key = which .. 'Anchor'
-    local c = rope[key]
-    local endType = rope[which .. 'Type']
-    local ref = endType == 'held' and rope[which .. 'HeldBy']
-        or endType == 'fixed' and rope[which .. 'Position']
-        or rope[which .. 'Entity']
-    if c and c.frame == Rope.Frame and c.endType == endType and c.ref == ref
-        and c.offset == rope[which .. 'Offset'] then
+    local K = KEY[which]
+    local c = rope[K.Anchor]
+    local endType = rope[K.Type]
+    local ref = endType == 'held' and rope[K.HeldBy]
+        or endType == 'fixed' and rope[K.Position]
+        or rope[K.Entity]
+    local offset = rope[K.Offset]
+    if c and c.frame == Rope.Frame and c.endType == endType and c.ref == ref and c.offset == offset then
         return c.pos
     end
     local pos = ResolveEndAnchor(rope, which)
-    if not c then c = {}; rope[key] = c end
-    c.frame, c.endType, c.ref, c.offset, c.pos = Rope.Frame, endType, ref, rope[which .. 'Offset'], pos
+    if not c then c = {}; rope[K.Anchor] = c end
+    c.frame, c.endType, c.ref, c.offset, c.pos = Rope.Frame, endType, ref, offset, pos
     return pos
 end
 Rope.AnchorThisFrame = anchorThisFrame
@@ -248,18 +258,19 @@ end
 --- What an end is tied to, as something the rope pulls: entity, mass, isVehicle — or nil (held,
 --- put down, loose, a frozen prop, or not on this game).
 local function bodyOf(rope, which)
-    local endType = rope[which .. 'Type']
+    local K = KEY[which]
+    local endType = rope[K.Type]
     local isVehicle = endType == 'vehicle'
     -- A networked prop, or a map prop this game woke up to drag (a frozen one is an anchor)
-    local isObject = endType == 'object' and (rope[which .. 'NetId'] ~= nil or rope[which .. 'ObjectActivated'])
+    local isObject = endType == 'object' and (rope[K.NetId] ~= nil or rope[K.ObjectActivated])
     if not isVehicle and not isObject then return nil end
-    local entity = rope[which .. 'Entity']
+    local entity = rope[K.Entity]
     if not entity or not DoesEntityExist(entity) then return nil end
     if isObject and IsEntityPositionFrozen(entity) then return nil end
     -- A car a Director take drives goes where its recording says: on the game playing it (Rope.Driven, from the server)
     -- and as this game's copy of it (Rope.CopyOf), it never takes the rope's pull. It pulls, as a hand does.
-    if isVehicle and (Rope.Driven[rope[which .. 'NetId'] or 0] or Rope.CopyOf[entity]) then return nil end
-    return entity, rope[which .. 'Mass'] or Config.Coupling.BaseMass or 1500.0, isVehicle
+    if isVehicle and (Rope.Driven[rope[K.NetId] or 0] or Rope.CopyOf[entity]) then return nil end
+    return entity, rope[K.Mass] or Config.Coupling.BaseMass or 1500.0, isVehicle
 end
 Rope.BodyOf = bodyOf
 
@@ -271,7 +282,8 @@ local ENDS = { 'origin', 'tail' }
 
 -- Where an end's tie point has been: it MOVED when it has gone 15 cm since last seen
 local function trackStill(rope, which, at)
-    local posKey, timeKey = which .. 'StillPos', which .. 'MovedAt'
+    local K = KEY[which]
+    local posKey, timeKey = K.StillPos, K.MovedAt
     local seen = rope[posKey]
     if not seen or #(at - seen) > 0.15 then rope[posKey], rope[timeKey] = at, Rope.Now() end
 end
@@ -279,7 +291,7 @@ end
 --- STILL: its tie point has not gone 15 cm in 250 ms (wedged, held by the world, moved by no game).
 --- (By position: this game's own push this frame would make a stuck thing's speed look like moving.)
 local function isStill(rope, which)
-    local movedAt = rope[which .. 'MovedAt']
+    local movedAt = rope[KEY[which].MovedAt]
     return movedAt ~= nil and Rope.Now() - movedAt > 250
 end
 

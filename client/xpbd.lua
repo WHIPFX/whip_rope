@@ -68,7 +68,11 @@ end
 --- The settings, read each step (the settings page changes them live), with their defaults. One table, filled afresh
 --- each time (a new one every step was the most of what this engine left for Lua's collector).
 local current = {}
+local currentFrame = -1
 local function settings()
+    -- Once a frame: every rope and every step in it reads the same (the settings page's change shows the next frame)
+    if currentFrame == Rope.Frame then return current end
+    currentFrame = Rope.Frame
     local c = Config.Xpbd or {}
     local t = current
     t.substeps = math.floor(math.max(1, math.min(64, num(c.Substeps, 8))))
@@ -165,8 +169,9 @@ end
 
 --- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs, as classic)?
 local function settled(rope, which, now)
-    local endType = rope[which .. 'Type']
-    local stateKey, graceKey = which .. 'XpCoupleType', which .. 'XpGraceUntil'
+    local K = Rope.EndKey[which]
+    local endType = rope[K.Type]
+    local stateKey, graceKey = K.XpCoupleType, K.XpGraceUntil
     if rope[stateKey] ~= endType then
         rope[stateKey] = endType
         rope[graceKey] = now + num(Config.Coupling and Config.Coupling.AttachGraceMs, 400)
@@ -191,22 +196,25 @@ local function setupEnd(rope, s, k, which, dt, now)
     end
     node.pinned = true
     node.ground = nil
-    local endType = rope[which .. 'Type']
+    local endType = rope[Rope.EndKey[which].Type]
     local cpl = Config.Coupling or {}
     local entity, mass, isVehicle = P.bodyOf(rope, which)
     if entity then P.trackStill(rope, which, anchor) end
-    local other = which == 'origin' and 'tail' or 'origin'
 
     -- A body: this game moves it and the rope may pull it (tied long enough). A wedged one stays a body: GTA keeps it
     -- where it is however the rope pulls.
     local body = entity ~= nil and cpl.Enabled ~= false and P.weMove(entity) and settled(rope, which, now)
     -- A car driven away from a rope with a hard length whose other end is an anchor (a pump on its island) is never
-    -- held: the pump's own watch tears it away at its stretch (as classic)
-    local otherAt = P.anchorThisFrame(rope, other)
-    if body and isVehicle and otherAt and rope.opts and rope.opts.maxStretch and not P.bodyOf(rope, other) then
-        local away = anchor - otherAt
-        local d = #away
-        if d > 0.01 and P.drivenAway(rope, which, away / d) then body = false end
+    -- held: the pump's own watch tears it away at its stretch (as classic). (The other end looked at only for such a
+    -- rope.)
+    if body and isVehicle and rope.opts and rope.opts.maxStretch then
+        local other = which == 'origin' and 'tail' or 'origin'
+        local otherAt = P.anchorThisFrame(rope, other)
+        if otherAt and not P.bodyOf(rope, other) then
+            local away = anchor - otherAt
+            local d = #away
+            if d > 0.01 and P.drivenAway(rope, which, away / d) then body = false end
+        end
     end
 
     -- Where it is now (another game's thing: where it is by now; X.Begin then puts it on the line the two games share)
@@ -670,10 +678,10 @@ end
 --- Two driven cars on one rope (the other end another game's): a strap, nothing given back once they come together
 --- faster than Keep.SplitRelease.
 local function strapLets(rope, e, ux, uy, uz)
-    local other = e.which == 'origin' and 'tail' or 'origin'
-    local otherEntity = rope[other .. 'Entity']
+    local K = Rope.EndKey[e.which == 'origin' and 'tail' or 'origin']
+    local otherEntity = rope[K.Entity]
     if not (otherEntity and DoesEntityExist(otherEntity) and not Rope.Phys.weMove(otherEntity)
-        and (rope[other .. 'Type'] == 'vehicle' or rope[other .. 'Type'] == 'object')) then
+        and (rope[K.Type] == 'vehicle' or rope[K.Type] == 'object')) then
         return true
     end
     local ov, mv = GetEntityVelocity(otherEntity), GetEntityVelocity(e.entity)
@@ -733,6 +741,7 @@ function X.Ends(rope, dt)
     for k = 1, 2 do
         local e = s.ends[k]
         local which = e.which
+        local K = Rope.EndKey[which]
         local sign = k == 1 and 1.0 or -1.0   -- toward the other end
         local mine = 0.0
         if e.role == 'body' then
@@ -751,15 +760,15 @@ function X.Ends(rope, dt)
             tx, ty, tz = ux * mine * sign, uy * mine * sign, uz * mine * sign
         end
         local tension = e.role == 'loose' and 0.0 or math.sqrt(tx * tx + ty * ty + tz * tz)
-        rope[which .. 'Tension'] = tension
+        rope[K.Tension] = tension
         -- What a car or prop is pulled with (other ropes on it read it; a rope pulling nothing may rest)
-        rope[which .. 'PullN'] = e.role == 'body' and mine or 0.0
+        rope[K.PullN] = e.role == 'body' and mine or 0.0
         e.given = e.role == 'body' and mine or 0.0
         -- Which way the rope pulls this end (all it carries, the pull and the rope's own load)
-        if tension > 1e-3 then rope[which .. 'PullDir'] = vector3(tx / tension, ty / tension, tz / tension) end
+        if tension > 1e-3 then rope[K.PullDir] = vector3(tx / tension, ty / tension, tz / tension) end
         if tension > most then most = tension end
         -- The hand at its grip, for how long (client/drag.lua lets go or drags past a moment of it)
-        local gripKey = which .. 'GripFor'
+        local gripKey = K.GripFor
         if e.role == 'hand' and atGrip then
             rope[gripKey] = (rope[gripKey] or 0.0) + dt
         else

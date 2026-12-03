@@ -126,6 +126,13 @@ numbers to the last digit as before), and people: someone sitting in a vehicle p
 walking through the rope; the vehicle is what the rope meets), and someone standing by costs two game calls a step
 instead of four or more.
 
+**Rays and bookkeeping** (both engines, results as before but for the last bits of a ray's rounding): a ground ray that
+found nothing is reused while the node stays where it looked (a rope held up off the ground cast one from every
+checked node every step); a clear wall look reaches 30 cm and serves over 22 cm of travel, not 7; each end's field
+names are made once (Rope.EndKey), not with  on every look; XPBD reads its settings once a frame; the
+rest check looks ten times a second, not every frame. A car towing a car at 360 fps: rays 14.5 a step to 6.5, game calls
+53 to 37 (XPBD) and 58 to 42 (classic).
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |
