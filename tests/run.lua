@@ -189,6 +189,84 @@ test('tow_car', function()
     end
 end)
 
+test('parked_slack', function()
+    -- Two parked cars on a slack rope: the rope only lies there. Nothing is pushed, so neither car wakes or has its
+    -- handbrake let off (the jelly rope seen in game: XPBD pushed both every frame, the handbrakes came off, and the
+    -- cars and the rope rocked for ever)
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine)
+        local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, netId = 1 })
+        local b = H.addVehicle({ pos = vec(0, -3, 0.7), heading = math.pi, netId = 2 })
+        local rope = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) } })
+        -- What is seen: how far each node goes over the last second (the engines' own velocities differ in kind)
+        local at5 = nil
+        H.run(6.0, 60, function(t)
+            if not at5 and t >= 5.0 then
+                at5 = {}
+                for i = 1, #rope.nodes do at5[i] = rope.nodes[i].position end
+            end
+        end)
+        local farthest = 0.0
+        for i = 2, #rope.nodes - 1 do
+            local d = #(rope.nodes[i].position - at5[i])
+            if d > farthest then farthest = d end
+        end
+        local ea, eb = H.entity(a), H.entity(b)
+        print(('  %-7s pushed %s / %s, handbrakes %s / %s, the most a node moved in the last second %s m, pull %s N'):format(
+            engine, fmt(ea.pushed or 0), fmt(eb.pushed or 0), tostring(ea.handbrake), tostring(eb.handbrake),
+            ('%.3f'):format(farthest), fmt(math.max(rope.originPullN or 0, rope.tailPullN or 0))))
+        check((ea.pushed or 0) == 0 and (eb.pushed or 0) == 0, engine .. ': neither car is pushed')
+        check(ea.handbrake == true and eb.handbrake == true, engine .. ': both handbrakes stay on')
+        check(farthest < 0.05, engine .. ': the rope lies still (a node moved ' .. ('%.3f'):format(farthest) .. ' m)')
+    end
+end)
+
+--- A weak car (1.3 t, 3 m/s² of its own) pulling a 7 t truck nobody drives, snagged (frozen) or free: what each engine
+--- does with it. { carMoved, truckMoved, longest (m between the tie points), meanPull (N) }.
+local function truck(engine, snagged, seconds)
+    H.reset()
+    H.config(engine)
+    local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 8.0, engine = 3.0,
+        mass = 1300.0, netId = 1 })
+    local b = H.addVehicle({ pos = vec(0, -3, 0.7), heading = math.pi, mass = 7000.0, netId = 2, frozen = snagged })
+    local rope = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) } })
+    local a0, b0 = H.entity(a).pos, H.entity(b).pos
+    local longest, pull, frames = 0.0, 0.0, 0
+    H.run(seconds, 60, function()
+        local d = #(GetOffsetFromEntityInWorldCoords(a, 0, -2.2, 0) - GetOffsetFromEntityInWorldCoords(b, 0, 2.2, 0))
+        if d > longest then longest = d end
+        pull, frames = pull + math.max(rope.originPullN or 0, rope.tailPullN or 0), frames + 1
+    end)
+    return { carMoved = #(H.entity(a).pos - a0), truckMoved = #(H.entity(b).pos - b0), longest = longest,
+             meanPull = pull / math.max(1, frames), rope = rope }
+end
+
+test('truck_snag_and_tow', function()
+    -- What was seen in game with XPBD's first settings: against a snagged truck the car stopped dead (the rope a chain),
+    -- and the free truck was dragged like a toy. Classic is the baseline: XPBD near it.
+    local r = {}
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        r[engine] = { snag = truck(engine, true, 6.0), tow = truck(engine, false, 8.0) }
+        local sn, tw = r[engine].snag, r[engine].tow
+        print(('  %-7s snagged: car went %s m, rope at most %s m, pull %s N | free: car %s m, truck %s m, rope at most %s m'):format(
+            engine, fmt(sn.carMoved), fmt(sn.longest), fmt(sn.meanPull), fmt(tw.carMoved), fmt(tw.truckMoved), fmt(tw.longest)))
+        check(H.finite(sn.rope) and H.finite(tw.rope), engine .. ': finite')
+    end
+    local c, x = r.classic, r.xpbd
+    check(x.snag.longest >= c.snag.longest * 0.8, ('xpbd: against the snag the rope stretches as classic\'s (%s m, classic %s m)'):format(
+        fmt(x.snag.longest), fmt(c.snag.longest)))
+    check(x.snag.carMoved >= c.snag.carMoved * 0.6, ('xpbd: the car is held back, not stopped dead (%s m, classic %s m)'):format(
+        fmt(x.snag.carMoved), fmt(c.snag.carMoved)))
+    check(x.tow.truckMoved <= c.tow.truckMoved * 1.5 + 0.5, ('xpbd: the free truck no lighter than classic\'s (%s m, classic %s m)'):format(
+        fmt(x.tow.truckMoved), fmt(c.tow.truckMoved)))
+    check(x.tow.truckMoved >= c.tow.truckMoved * 0.5, ('xpbd: and towed (%s m, classic %s m)'):format(
+        fmt(x.tow.truckMoved), fmt(c.tow.truckMoved)))
+    local L = H.natural(x.tow.rope)
+    check(x.tow.longest - L >= (c.tow.longest - L) * 0.5, ('xpbd: towing, the rope stretches as classic\'s, not a chain (%s m, classic %s m)'):format(
+        fmt(x.tow.longest), fmt(c.tow.longest)))
+end)
+
 test('frame_rates', function()
     local speeds = {}
     for _, fps in ipairs({ 30, 60, 144 }) do

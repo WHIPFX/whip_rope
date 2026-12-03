@@ -18,8 +18,13 @@
       a HAND   fixed, but it pulls with at most Xpbd.Grip: past that the rope runs on (and the hold loop lets go or
                drags the player, client/drag.lua).
 
+    THE PULL FOR A STRETCH is classic's (Rope.ElasticPull × Coupling.BaseMass, at their defaults): RatedPull at Stretch of
+    its length, in a straight line up to there, then StiffPull more for every metre past it. The constraints are as
+    stiff as that curve is at the rope's present stretch (its secant: pull over stretch), so the same stretch pulls
+    with the same force in both engines.
+
     THE CONSTRAINTS, every substep:
-      links    each link resists stretching with the rope's compliance (link length / EA, EA = RatedPull / Stretch)
+      links    each link resists stretching with the rope's compliance (link length / EA, EA from the curve above)
                and squashing only a little (a rope, not a rod). While the rope is taut its links take its present
                stretch as their length, so the tether below carries the load between the ends;
       bend     (Xpbd.Bend > 0) a pair of links resists folding, for a stiff cable or a hose;
@@ -27,7 +32,9 @@
       tether   between two held ends: elastic past the rope's length (the whole rope's compliance), and rigid past
                its hard stretch (Xpbd.HardStretch, or a resource's opts.maxStretch: the backstop and the hard length
                in one). It carries a heavy pull straight between two bodies, which a chain of light nodes cannot.
-      Damping takes Xpbd.Damping of the speed along each stretched constraint, so a stretch's bounce dies in the rope.
+      Damping: Xpbd.Damping of the speed along each stretched link (the rope's own wobble), and a damper of
+               Xpbd.PullDamping newtons for each m/s between the two ends (classic's), so a stretch's bounce dies.
+      A body is handed its pull only once the rope pulls with MinPull or more (classic's floor).
 ]]
 
 Rope.Xpbd = {}
@@ -36,6 +43,7 @@ local REF_DT = Rope.Const.REF_DT
 local SQUASH = 0.3            -- the share of a squash met each substep (a rope, not a rod)
 local MAX_NODE_SPEED = 40.0   -- m/s: no node is faster (a snap-back of a hard-pulled rope stays on screen)
 local MIN_BODY_KG = 50.0      -- the lightest a body counts as (classic's floor too)
+local OPENING_DAMPING = 0.25  -- the share of PullDamping while the ends open (classic's Coupling.YankAbsorb)
 
 local function num(v, d)
     v = tonumber(v)
@@ -54,10 +62,14 @@ local function settings()
     return {
         substeps = math.floor(math.max(1, math.min(64, num(c.Substeps, 8)))),
         ropeMass = math.max(0.05, num(c.RopeMass, 1.5)),
-        stretch = math.max(0.001, num(c.Stretch, 0.10)),
-        ratedPull = math.max(100.0, num(c.RatedPull, 30000.0)),
-        hard = math.max(0.0, num(c.HardStretch, 0.25)),
+        stretch = math.max(0.001, num(c.Stretch, 0.15)),
+        ratedPull = math.max(100.0, num(c.RatedPull, 7500.0)),
+        stiffPull = math.max(0.0, num(c.StiffPull, 36000.0)),
+        minPull = math.max(0.0, num(c.MinPull, 75.0)),
+        hard = math.max(0.0, num(c.HardStretch, 0.35)),
         damping = math.max(0.0, math.min(1.0, num(c.Damping, 0.3))),
+        pullDamping = math.max(0.0, num(c.PullDamping, 1050.0)),
+        rebound = math.max(0.05, math.min(1.0, num(c.Rebound, 0.6))),
         bend = math.max(0.0, math.min(1.0, num(c.Bend, 0.0))),
         hangMass = math.max(1.0, num(c.HangMass, 80.0)),
         grip = math.max(10.0, num(c.Grip, 3000.0)),
@@ -67,6 +79,22 @@ local function settings()
     }
 end
 X.Settings = settings
+
+--- The rope's pull (N) at `x` metres past its length `L` (see the header).
+local function pullAt(cfg, x, L)
+    local give = math.max(L * cfg.stretch, 0.01)
+    if x <= give then return cfg.ratedPull * x / give end
+    return cfg.ratedPull + cfg.stiffPull * (x - give)
+end
+X.PullAt = pullAt
+
+--- EA (N: the force that would stretch it by all its length) as stiff as the curve is at `x` metres past `L`: the
+--- curve's secant, so a constraint with compliance length / EA pulls with pullAt(x) at that stretch.
+local function stiffnessAt(cfg, x, L)
+    local give = math.max(L * cfg.stretch, 0.01)
+    if x <= give then return cfg.ratedPull / give * L end
+    return pullAt(cfg, x, L) / x * L
+end
 
 --- How many substeps a step is cut into (client/contact.lua runs them one at a time with Carry on).
 function X.Passes() return settings().substeps end
@@ -278,16 +306,19 @@ function X.Begin(rope, dt)
     s.L, s.link = L, link
     s.hard = (rope.opts and tonumber(rope.opts.maxStretch)) or cfg.hard
     s.tethered = e1.role ~= 'loose' and e2.role ~= 'loose'
+    local past = 0.0
     if s.tethered then
         local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
         local d = math.sqrt(dx * dx + dy * dy + dz * dz)
         s.strain = math.max(0.0, math.min(s.hard, d / L - 1.0))
+        past = math.max(0.0, d - L)
     else
         -- Let go: the stretch it had comes back out of the links over the next steps (its snap-back)
         s.strain = 0.0
     end
-    -- EA: the force (N) that stretches it by all its length; a link's compliance is its length over EA
-    s.EA = cfg.ratedPull / cfg.stretch
+    -- EA: the force (N) that would stretch it by all its length, as stiff as the pull curve is at this stretch; a
+    -- link's compliance is its length over EA
+    s.EA = stiffnessAt(cfg, past, L)
     -- The force a hand may carry, as a cap on a substep's multiplier
     s.gripCap = cfg.grip * s.h * s.h
     s.substep = 0
@@ -392,6 +423,16 @@ local function substep(rope, s, k)
     end
     local grip1, grip2 = e1.grip, e2.grip
 
+    -- How stretched it is now, between two held ends: the links (and the reach below) take that as their length, so
+    -- the tether alone carries the pull (stretched past it they would pull alongside it, and the rope would be twice as
+    -- stiff as its curve); and every constraint is as stiff as the curve is at this stretch.
+    if s.tethered then
+        local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        s.strain = math.max(0.0, math.min(s.hard, d / s.L - 1.0))
+        s.EA = stiffnessAt(cfg, math.max(0.0, d - s.L), s.L)
+    end
+
     -- THE LINKS: alternately from each end, so neither end is favoured. Taut, they take the present stretch.
     local link = s.link * (1.0 + s.strain)
     local alpha = s.link / s.EA
@@ -412,19 +453,22 @@ local function substep(rope, s, k)
         end
     end
 
-    -- REACH: no node further in a straight line from a fixed end (a hand, a post) than the rope between them, with the
-    -- rope's own stretch (that length over EA), and never past its hard stretch. A straight line is never longer than
-    -- the rope, so a slack or draped rope is left alone; a taut one carries a heavy node (a hanging player) straight
-    -- to the end, as the tether carries a body, instead of through every light node between.
+    -- REACH: no node further in a straight line from a fixed end (a hand, a post) than the rope between them at the
+    -- stretch the whole rope has now, with the rope's own give past that (that length over EA), and never past its
+    -- hard stretch. A straight line is never longer than the rope, so a slack, draped or evenly stretched rope is left
+    -- alone; a taut one carries a heavy node (a hanging player) straight to the end, as the tether carries a body,
+    -- instead of through every light node between.
     local hardK = 1.0 + s.hard
+    local nowK = 1.0 + s.strain
     for _, e in ipairs(s.ends) do
         if e.role == 'fixed' or e.role == 'hand' then
             local a = e.idx
             for i = 2, n - 1 do
                 local along = (a == 1 and (i - 1) or (n - i)) * s.link
+                local reach = along * nowK
                 local dx, dy, dz = x[i] - x[a], y[i] - y[a], z[i] - z[a]
-                if dx * dx + dy * dy + dz * dz > along * along then
-                    local dl, ux, uy, uz = distance(s, a, i, along, along / s.EA, 0.0, e.grip)
+                if dx * dx + dy * dy + dz * dz > reach * reach then
+                    local dl, ux, uy, uz = distance(s, a, i, reach, along / s.EA, 0.0, e.grip)
                     onEnd(e, dl, ux, uy, uz, 1.0, h)
                     local far = along * hardK
                     dx, dy, dz = x[i] - x[a], y[i] - y[a], z[i] - z[a]
@@ -438,10 +482,22 @@ local function substep(rope, s, k)
     end
 
     -- THE TETHER: two held ends never further apart than the rope allows, elastic past its length, rigid past its hard
-    -- stretch. A hand carries at most its grip.
+    -- stretch. A hand carries at most its grip. Springing back (the ends closing faster than 5 cm/s) it gives back only
+    -- Xpbd.Rebound of its pull, as a real rope does and as classic's Coupling.Rebound: a car held on it settles instead
+    -- of bouncing back and forth on it.
     if s.tethered then
         local budget = grip1 or grip2
-        local dl, ux, uy, uz = distance(s, 1, n, s.L, s.L / s.EA, 0.0, budget)
+        local alphaT = s.L / s.EA
+        if cfg.rebound < 1.0 then
+            local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d > s.L then
+                local rel = (((x[n] - px[n]) - (x[1] - px[1])) * dx + ((y[n] - py[n]) - (y[1] - py[1])) * dy
+                    + ((z[n] - pz[n]) - (z[1] - pz[1])) * dz) / d
+                if rel < -0.05 * h then alphaT = alphaT / math.max(cfg.rebound, 0.05) end
+            end
+        end
+        local dl, ux, uy, uz = distance(s, 1, n, s.L, alphaT, 0.0, budget)
         onEnd(e1, dl, ux, uy, uz, 1.0, h)
         onEnd(e2, dl, ux, uy, uz, -1.0, h)
         dl, ux, uy, uz = distance(s, 1, n, s.L * (1.0 + s.hard), 0.0, 0.0, budget)
@@ -449,39 +505,65 @@ local function substep(rope, s, k)
         onEnd(e2, dl, ux, uy, uz, -1.0, h)
     end
 
-    -- DAMPING: the speed along every stretched link and the tether, taken down by Xpbd.Damping per 1/60 s, so a stretch
-    -- does not bounce for ever. Done on positions (this substep's move), so it costs nothing extra to keep in step.
+    -- DAMPING, so nothing swings or bounces for ever. Done on positions (this substep's move), so it costs nothing extra
+    -- to keep in step.
+    --   Between each pair of neighbours, Xpbd.Damping of how they move apart per 1/60 s, every way (along the link and
+    --   across it): the rope's own wobble, and an end hanging under a tie point swinging like a pendulum, which damping
+    --   along the link alone never touched (a parked car's rope swung on for ever). Nodes moving together (a rope
+    --   dragged along) are left alone.
+    --   Between the two ends, a damper of Xpbd.PullDamping newtons for each m/s they open or close (classic's
+    --   Coupling.Damping on a BaseMass car), a quarter of it while they open (classic's YankAbsorb): taking up the slack
+    --   stretches the rope and the yank is felt, and springing back loses most of its fling. A share of the speed would
+    --   grow with what is tied on: between two cars it swallowed every yank, and the rope pulled like a chain.
+    local function apply(i, j, cx, cy, cz)
+        -- Moves i by +c·w[i] and j by -c·w[j]; a hand within what is left of its grip. c: an impulse × h (kg·m)
+        local ei = (i == 1 and e1) or (i == n and e2) or nil
+        local ej = (j == 1 and e1) or (j == n and e2) or nil
+        local cut = math.sqrt(cx * cx + cy * cy + cz * cz)
+        if cut < 1e-12 then return end
+        local ux, uy, uz = cx / cut, cy / cut, cz / cut
+        local budget = (ei and ei.grip) or (ej and ej.grip)
+        if budget then
+            if cut > budget.left then cut = budget.left end
+            budget.left = budget.left - cut
+        end
+        local wi, wj = w[i], w[j]
+        x[i], y[i], z[i] = x[i] + ux * cut * wi, y[i] + uy * cut * wi, z[i] + uz * cut * wi
+        x[j], y[j], z[j] = x[j] - ux * cut * wj, y[j] - uy * cut * wj, z[j] - uz * cut * wj
+        -- (as a constraint's multiplier: -cut pulls i toward +u)
+        if ei and ei.role ~= 'loose' then onEnd(ei, -cut, ux, uy, uz, 1.0, h) end
+        if ej and ej.role ~= 'loose' then onEnd(ej, -cut, ux, uy, uz, -1.0, h) end
+    end
     if cfg.damping > 0.0 then
-        local keepRel = (1.0 - cfg.damping) ^ (h / REF_DT)
-        local function damp(i, j, rest)
-            local dx, dy, dz = x[j] - x[i], y[j] - y[i], z[j] - z[i]
-            local d2 = dx * dx + dy * dy + dz * dz
-            if d2 < rest * rest or d2 < 1e-12 then return end
+        local share = 1.0 - (1.0 - cfg.damping) ^ (h / REF_DT)
+        for i = 1, n - 1 do
+            local j = i + 1
+            local wsum = w[i] + w[j]
+            if wsum > 0.0 then
+                -- how j moved against i this substep, every way
+                local rx = (x[j] - px[j]) - (x[i] - px[i])
+                local ry = (y[j] - py[j]) - (y[i] - py[i])
+                local rz = (z[j] - pz[j]) - (z[i] - pz[i])
+                local k = share / wsum
+                apply(i, j, rx * k, ry * k, rz * k)
+            end
+        end
+    end
+    if s.tethered and cfg.pullDamping > 0.0 then
+        local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
+        local d2 = dx * dx + dy * dy + dz * dz
+        local wsum = w[1] + w[n]
+        if d2 >= s.L * s.L and wsum > 0.0 then
             local d = math.sqrt(d2)
             local ux, uy, uz = dx / d, dy / d, dz / d
-            -- relative speed along the line over this substep (positions, so it includes what the solve did)
-            local rel = ((x[j] - px[j]) - (x[i] - px[i])) * ux + ((y[j] - py[j]) - (y[i] - py[i])) * uy
-                + ((z[j] - pz[j]) - (z[i] - pz[i])) * uz
-            local wi, wj = w[i], w[j]
-            local wsum = wi + wj
-            if wsum <= 0.0 then return end
-            local cut = rel * (1.0 - keepRel) / wsum
-            -- A hand damps within what is left of its grip
-            local ei = (i == 1 and e1) or (i == n and e2) or nil
-            local ej = (j == 1 and e1) or (j == n and e2) or nil
-            local budget = (ei and ei.grip) or (ej and ej.grip)
-            if budget then
-                if cut > budget.left then cut = budget.left elseif cut < -budget.left then cut = -budget.left end
-                budget.left = budget.left - math.abs(cut)
-            end
-            x[i], y[i], z[i] = x[i] + ux * cut * wi, y[i] + uy * cut * wi, z[i] + uz * cut * wi
-            x[j], y[j], z[j] = x[j] - ux * cut * wj, y[j] - uy * cut * wj, z[j] - uz * cut * wj
-            -- (as a constraint's multiplier: -cut pulls the two together)
-            if ei and ei.role ~= 'loose' then onEnd(ei, -cut, ux, uy, uz, 1.0, h) end
-            if ej and ej.role ~= 'loose' then onEnd(ej, -cut, ux, uy, uz, -1.0, h) end
+            -- how fast the ends open (+) or close, over this substep
+            local rel = ((x[n] - px[n]) - (x[1] - px[1])) * ux + ((y[n] - py[n]) - (y[1] - py[1])) * uy
+                + ((z[n] - pz[n]) - (z[1] - pz[1])) * uz
+            -- c × the speed over this substep, never more than stops the two coming apart (or together)
+            local c = cfg.pullDamping * (rel > 0.0 and OPENING_DAMPING or 1.0) * h
+            local cut = rel * math.min(c, 1.0 / wsum)
+            apply(1, n, ux * cut, uy * cut, uz * cut)
         end
-        for i = 1, n - 1 do damp(i, i + 1, link) end
-        if s.tethered then damp(1, n, s.L) end
     end
 
     writeNodes(rope, s)
@@ -587,6 +669,11 @@ function X.Ends(rope, dt)
     local cost = WhipCost.start()
     local nodes = rope.nodes
     local most = 0.0
+    -- Straight enough to tow (classic's Physics.TautThreshold: a rope that visibly sags never tows). A slack rope's
+    -- weight, and the jolt of it falling, are nothing to a car: never handed over.
+    local n = s.n
+    local sx, sy, sz = s.x[n] - s.x[1], s.y[n] - s.y[1], s.z[n] - s.z[1]
+    local taut = s.tethered and (sx * sx + sy * sy + sz * sz) >= (s.L * (Config.Physics.TautThreshold or 0.95)) ^ 2
     for _, e in ipairs(s.ends) do
         local which = e.which
         local tension = math.sqrt(e.jx * e.jx + e.jy * e.jy + e.jz * e.jz) / dt
@@ -597,7 +684,11 @@ function X.Ends(rope, dt)
             rope[which .. 'PullDir'] = vector3(e.jx, e.jy, e.jz) / (tension * dt)
         end
         if tension > most then most = tension end
-        if e.role == 'body' and Rope.Phys.weMove(e.entity) then handOver(rope, s, e, dt) end
+        -- Handed to GTA only while the rope is taut and really pulls (MinPull, classic's own floor): every push wakes
+        -- the car and lets a parked one's handbrake off (Rope.Phys.push). With an end loose there is nothing to tow.
+        if e.role == 'body' and taut and tension >= s.cfg.minPull and Rope.Phys.weMove(e.entity) then
+            handOver(rope, s, e, dt)
+        end
         -- The hand at its grip, for how long (client/drag.lua lets go or drags past a moment of it)
         local gripKey = which .. 'GripFor'
         if e.role == 'hand' and tension >= s.cfg.grip * 0.97 then

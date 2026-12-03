@@ -89,6 +89,63 @@ exports('GetRopeTension', function(id)
     }
 end)
 
+--- A rope's state on this game, in plain numbers, for a test or a tool that compares the engines (whip_test): how
+--- stretched it is, how hard it pulls at each end, how fast its nodes move, whether it sleeps. false and why when
+--- there is no such rope here.
+---@param id number   the rope's id, as CreateRope gave it
+---@return table|false state
+---@return string|nil why
+exports('GetRopeState', function(id)
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    local nodes = rope.nodes
+    local n = #nodes
+    local length = (n - 1) * Rope.LinkLength(rope)
+    local span = n > 1 and #(nodes[n].position - nodes[1].position) or 0.0
+    -- Each node's speed: how far it has moved since the last time this was asked (what is seen; the engines' own
+    -- velocities differ in kind), or over its last step the first time
+    local now = GetGameTimer()
+    local seen = rope.stateSeen
+    local elapsed = seen and (now - rope.stateSeenAt) / 1000.0 or 0.0
+    if not seen or #seen ~= n or elapsed <= 0.0 or elapsed > 1.0 then seen = nil end
+    local dt = rope.lastStepDt or Rope.Const.REF_DT
+    if dt <= 0 then dt = Rope.Const.REF_DT end
+    local sum, top = 0.0, 0.0
+    local snap = {}
+    for i = 1, n do
+        local node = nodes[i]
+        snap[i] = node.position
+        if i > 1 and i < n then
+            local v
+            if seen then
+                v = #(node.position - seen[i]) / elapsed
+            else
+                v = #(node.position - (node.previousPosition or node.position)) / dt
+            end
+            sum = sum + v * v
+            if v > top then top = v end
+        end
+    end
+    if elapsed > 0.0 or not rope.stateSeen then rope.stateSeen, rope.stateSeenAt = snap, now end
+    return {
+        engine = Rope.Xpbd.On() and 'xpbd' or 'classic',
+        simulated = rope.simulated ~= false,
+        resting = rope.resting == true,
+        nodes = n,
+        length = length,
+        span = span,
+        stretch = length > 0 and span / length - 1.0 or 0.0,
+        origin = rope.originPullN or 0.0,
+        tail = rope.tailPullN or 0.0,
+        tension = rope.debugTension or 0.0,
+        nodeSpeed = n > 2 and math.sqrt(sum / (n - 2)) or 0.0,
+        nodeSpeedMax = top,
+        originMass = rope.originMass or false,
+        tailMass = rope.tailMass or false,
+        look = rope.lookStyle or false,
+    }
+end)
+
 --- Does this game run one of the rope's ends (and so say how it is pulled)? A car or networked prop it owns, or a
 --- hand that is this player's.
 local function runsAnEnd(rope)

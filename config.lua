@@ -143,18 +143,33 @@ Config.Xpbd = {
     -- The rope's own weight (kg a metre). It sags and swings by it; a heavy rope settles calmer.
     RopeMass = 1.5,
 
-    -- How stretchy it is: it stretches Stretch (0.10 = 10%) at RatedPull newtons, and in proportion below that.
-    -- A tow strap: about 0.05-0.15 at 30-60 kN. Lower Stretch or higher RatedPull: stiffer.
-    Stretch = 0.10,
-    RatedPull = 30000.0,
+    -- How it pulls for a stretch: RatedPull newtons at Stretch of its length (0.15 = 15%), in a straight line up to
+    -- there, then StiffPull more for every metre past it. The defaults are classic's own curve (Coupling.ElasticPull
+    -- and StiffPull on a BaseMass car), so a stretch pulls the same in both engines. Lower Stretch, higher RatedPull or
+    -- StiffPull: stiffer.
+    Stretch = 0.15,
+    RatedPull = 7500.0,
+    StiffPull = 36000.0,
 
-    -- Past this stretch it gives no more (0.25: 25% longer than it is): it holds what it is tied to there, as hard as
+    -- The least pull (N) handed to a car or prop. Below it the rope only lies on it (a slack rope's weight is nothing
+    -- to a car), and nothing is pushed: every push wakes a parked car and lets its handbrake off. Classic's floor.
+    MinPull = 75.0,
+
+    -- Past this stretch it gives no more (0.35: 35% longer than it is): it holds what it is tied to there, as hard as
     -- it takes. A resource's rope with a hard length (opts.maxStretch, a pump's hose) uses that instead.
-    HardStretch = 0.25,
+    HardStretch = 0.35,
 
-    -- How much of a stretch's bounce the rope swallows each 1/60 s (0: it bounces like a spring; 1: dead). The yank
-    -- of a tow taking up its slack, and the spring back when it is let go, both die by this.
+    -- How much of its own wobble the rope swallows each 1/60 s (0: it bounces like a spring; 1: dead).
     Damping = 0.3,
+
+    -- The damper between its two ends: newtons for each m/s they come apart or together (a quarter of it while they
+    -- come apart). The yank of a tow taking up its slack, and the spring back of a rope let go, die by it. 1050:
+    -- classic's (Coupling.Damping on a BaseMass car). Higher: a dead rope that stretches less in a yank.
+    PullDamping = 1050.0,
+
+    -- The share of its pull a stretched rope gives back while it springs back (1: all of it, a perfect spring). A car
+    -- held on it settles instead of bouncing back and forth. 0.6: classic's (Coupling.Rebound).
+    Rebound = 0.6,
 
     -- How much it resists bending (0: a floppy rope; 1: a stiff cable or a hose).
     Bend = 0.0,
