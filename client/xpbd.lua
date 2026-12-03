@@ -81,6 +81,8 @@ local function settings()
     t.ratedPull = math.max(100.0, num(c.RatedPull, 7500.0))
     t.stiffPull = math.max(0.0, num(c.StiffPull, 36000.0))
     t.minPull = math.max(0.0, num(c.MinPull, 75.0))
+    local hz = math.max(0.0, num(c.PushHz, 120.0))
+    t.pushEvery = hz > 0.0 and 1.0 / hz or 0.0
     t.hard = math.max(0.0, num(c.HardStretch, 0.35))
     t.damping = math.max(0.0, math.min(1.0, num(c.Damping, 0.3)))
     t.pullDamping = math.max(0.0, num(c.PullDamping, 1050.0))
@@ -725,12 +727,44 @@ end
 
 --- A change in speed (m/s, world axes) handed to a body this game moves: a car pushed as classic pushes it, a prop's
 --- speed topped up.
+--- A car: added to its end's push (rope.xpPush) and handed over by handPushes, at most Xpbd.PushHz times a second.
 local function give(rope, e, dvx, dvy, dvz)
     if e.isVehicle then
-        Rope.Phys.push(rope, e.which, e.entity, true, dvx, dvy, dvz)
+        local every = rope.xp and rope.xp.cfg and rope.xp.cfg.pushEvery or 0.0
+        if every <= 0.0 then
+            Rope.Phys.push(rope, e.which, e.entity, true, dvx, dvy, dvz)
+            return
+        end
+        local bank = rope.xpPush
+        if not bank then bank = {} rope.xpPush = bank end
+        local b = bank[e.which]
+        if not b or b.entity ~= e.entity then
+            b = { entity = e.entity, x = 0.0, y = 0.0, z = 0.0, t = 0.0 }
+            bank[e.which] = b
+        end
+        b.x, b.y, b.z = b.x + dvx, b.y + dvy, b.z + dvz
     else
         local v = GetEntityVelocity(e.entity)
         SetEntityVelocity(e.entity, v.x + dvx, v.y + dvy, v.z + dvz)
+    end
+end
+
+--- THE PULL HANDED TO A CAR AT MOST Xpbd.PushHz TIMES A SECOND: each end's pushes since the last added up and handed
+--- together once that long has gone by (counted every step, pushed or not, so a pull that starts again goes at once).
+--- Pushed every frame at 450 fps, a car felt about 42% of the pull, as though GTA's physics, stepping less often than
+--- that, kept one push a step (in game, 3 Dec).
+local function handPushes(rope, s, dt)
+    local bank = rope.xpPush
+    if not bank then return end
+    local every = s.cfg.pushEvery or 0.0
+    for which, b in pairs(bank) do
+        b.t = b.t + dt
+        if b.t >= every or every <= 0.0 then
+            if (b.x ~= 0.0 or b.y ~= 0.0 or b.z ~= 0.0) and DoesEntityExist(b.entity) and Rope.Phys.weMove(b.entity) then
+                Rope.Phys.push(rope, which, b.entity, true, b.x, b.y, b.z)
+            end
+            b.x, b.y, b.z, b.t = 0.0, 0.0, 0.0, 0.0
+        end
     end
 end
 
@@ -853,6 +887,7 @@ function X.Ends(rope, dt)
             rope.debugLimitDv = j * (w1 + w2)
         end
     end
+    handPushes(rope, s, dt)
 
     -- Back on what holds them (drawn there, and where the next step starts them)
     for _, e in ipairs(s.ends) do
