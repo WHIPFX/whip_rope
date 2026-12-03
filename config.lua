@@ -155,12 +155,6 @@ Config.Xpbd = {
     -- to a car), and nothing is pushed: every push wakes a parked car and lets its handbrake off. Classic's floor.
     MinPull = 75.0,
 
-    -- How many times a second at most a car is handed the rope's pull (0: every step). The rope still steps every frame;
-    -- its pushes in between are added up and handed together. At 450 fps a car pushed every frame felt about 42% of the
-    -- pull, as though GTA's physics, stepping less often than that, kept one push a step (in game, 3 Dec: a car hanging
-    -- still from a rope that said 32 kN, its weight 13.7 kN).
-    PushHz = 120,
-
     -- Past this stretch (0.35: 35% longer than it is) a backstop holds it: the speed its ends open at is taken out, up to
     -- half as hard again as its hardest pull (a car hitting it fast runs a little past). A resource's rope with a hard
     -- length (opts.maxStretch, a pump's hose) uses that instead.
