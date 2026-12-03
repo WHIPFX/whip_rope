@@ -49,7 +49,7 @@ end
 -- cached one is near the rope.
 local function refreshPedCache()
     local cache = Rope.PedCache
-    local now = GetGameTimer()
+    local now = Rope.Now()
     if now - cache.lastUpdate <= cache.updateInterval then return end
     cache.lastUpdate = now
     -- Its entries filled again in place: a busy street makes no new table per ped each look
@@ -250,6 +250,12 @@ function Rope.WorldFlags(rope)
     if own and own.props ~= nil then props = own.props == true end
     return props and (MAP_FLAG + PROPS_FLAG) or MAP_FLAG
 end
+-- A node moving sideways looks WALL_LOOK ahead for a wall; a clear look serves while it goes on the same way (within
+-- WALL_SAME_WAY, WALL_DRIFT across and up or down), until a wall past its reach could be within wallOffset of it
+local WALL_LOOK = 0.15
+local WALL_MARGIN = 0.02
+local WALL_DRIFT = 0.02
+local WALL_SAME_WAY = 0.98
 -- A node resting where it was last probed reuses that ground for this many 1/60 s steps (as long, at any rate)
 local GROUND_REUSE_STEPS = 8
 local GROUND_REUSE_MOVE = 0.05   -- metres it may have slid since
@@ -438,7 +444,7 @@ end
 
 -- The cars about, and where, every 250 ms: a step reads a car's live position only once its cached one is near
 local function refreshCars()
-    local now = GetGameTimer()
+    local now = Rope.Now()
     if now - Cars.at <= 250 then return end
     Cars.at = now
     -- Its entries filled again in place, as the ped cache's
@@ -695,7 +701,7 @@ function Rope.ApplyWorldCollision(rope, dt)
 
     -- The ground from the grid (Config.WorldCollision.Ground, the settings page) or by rays
     local grid = cfg.Ground == 'grid'
-    local now = GetGameTimer()
+    local now = Rope.Now()
     tidyGrid(now, grid)
 
     for i = 1, nodeCount do
@@ -747,10 +753,36 @@ function Rope.ApplyWorldCollision(rope, dt)
                 if checked and hSpeed >= 0.005 * r then
                     pos = node.position
                     local dirX, dirY = velocity.x / hSpeed, velocity.y / hSpeed
-                    local wallHit, wallHitPos = SyncProbe(
-                        pos.x, pos.y, pos.z,
-                        pos.x + dirX * 0.15, pos.y + dirY * 0.15, pos.z,
-                        flags, ignore or 0)
+                    -- The last look ahead still covers where it is now when it found no wall, and the node has gone on
+                    -- the same way, at the same height, less far than would bring a wall past that look's reach within
+                    -- wallOffset of it: a ray now would find what that one found. (At 300 fps a node moves a few cm a
+                    -- frame, and a ray every frame looked along the same 15 cm again and again.) A wall in reach: a
+                    -- ray every step.
+                    local look = node.wallLook
+                    local covered = false
+                    if look and look.ignore == (ignore or 0) and look.flags == flags then
+                        local ox, oy = pos.x - look.x, pos.y - look.y
+                        local along = ox * look.dx + oy * look.dy
+                        local across = ox * look.dy - oy * look.dx
+                        covered = along >= 0.0 and along <= WALL_LOOK - wallOffset - WALL_MARGIN
+                            and across < WALL_DRIFT and across > -WALL_DRIFT and math.abs(pos.z - look.z) < WALL_DRIFT
+                            and dirX * look.dx + dirY * look.dy >= WALL_SAME_WAY
+                    end
+                    local wallHit, wallHitPos = false, nil
+                    if not covered then
+                        wallHit, wallHitPos = SyncProbe(
+                            pos.x, pos.y, pos.z,
+                            pos.x + dirX * WALL_LOOK, pos.y + dirY * WALL_LOOK, pos.z,
+                            flags, ignore or 0)
+                        if wallHit then
+                            node.wallLook = nil
+                        else
+                            look = look or {}
+                            look.x, look.y, look.z, look.dx, look.dy = pos.x, pos.y, pos.z, dirX, dirY
+                            look.ignore, look.flags = ignore or 0, flags
+                            node.wallLook = look
+                        end
+                    end
 
                     if wallHit then
                         local dx, dy = pos.x - wallHitPos.x, pos.y - wallHitPos.y

@@ -158,9 +158,32 @@ Rope.AnchorThisFrame = anchorThisFrame
 
 --- Does this game move this entity? Every nearby game simulates the rope, but only the network owner of
 --- a car or prop pulls it, or the games would fight. What a player pulls is made theirs (client/keep.lua).
+--- Asked once a frame for each entity (a step asks it about ten times, three natives a time; who owns a thing only
+--- changes between frames).
+local ownedFrame, owned = -1, {}
 local function weMove(entity)
-    if not NetworkGetEntityIsNetworked(entity) then return true end
-    return NetworkGetEntityOwner(entity) == PlayerId()
+    if Rope.Frame ~= ownedFrame then
+        ownedFrame = Rope.Frame
+        for e in pairs(owned) do owned[e] = nil end
+    end
+    local ours = owned[entity]
+    if ours == nil then
+        if not NetworkGetEntityIsNetworked(entity) then
+            ours = true
+        else
+            ours = NetworkGetEntityOwner(entity) == PlayerId()
+        end
+        owned[entity] = ours
+    end
+    return ours
+end
+
+--- The game's clock, read once a frame: GetGameTimer is the frame's own time all through it, and a step reads it
+--- often (every end, every rope).
+local nowFrame, nowMs = -1, 0
+function Rope.Now()
+    if Rope.Frame ~= nowFrame then nowFrame, nowMs = Rope.Frame, GetGameTimer() end
+    return nowMs
 end
 
 -- A rope two games move (two driven cars on one rope)
@@ -199,7 +222,7 @@ local function sharedSpan(rope, which, span, dt)
     local sep = which == 'origin' and span or -span
     local k = 1.0 - math.exp(-(dt or REF_DT) / SPAN_AVG_S)
     local avg = rope.spanAvg and rope.spanAvg + (sep - rope.spanAvg) * k or sep
-    local now = GetGameTimer()
+    local now = Rope.Now()
     rope.spanAvg, rope.spanAvgAt = avg, now
     local hist = rope.spanHist
     if not hist then hist = {}; rope.spanHist = hist end
@@ -250,14 +273,14 @@ local ENDS = { 'origin', 'tail' }
 local function trackStill(rope, which, at)
     local posKey, timeKey = which .. 'StillPos', which .. 'MovedAt'
     local seen = rope[posKey]
-    if not seen or #(at - seen) > 0.15 then rope[posKey], rope[timeKey] = at, GetGameTimer() end
+    if not seen or #(at - seen) > 0.15 then rope[posKey], rope[timeKey] = at, Rope.Now() end
 end
 
 --- STILL: its tie point has not gone 15 cm in 250 ms (wedged, held by the world, moved by no game).
 --- (By position: this game's own push this frame would make a stuck thing's speed look like moving.)
 local function isStill(rope, which)
     local movedAt = rope[which .. 'MovedAt']
-    return movedAt ~= nil and GetGameTimer() - movedAt > 250
+    return movedAt ~= nil and Rope.Now() - movedAt > 250
 end
 
 --- How hard OTHER ropes tied to `entity` pull it against `myDir` (N), from what each pulled with last
@@ -285,7 +308,7 @@ local function heldByOthers(rope, which)
     local mine, myDir = rope[which .. 'PullN'] or 0.0, rope[which .. 'PullDir']
     if not entity or mine <= 0.0 or not myDir then return false end
     local against = pullAgainst(rope, entity, myDir)
-    local now, key = GetGameTimer(), which .. 'HeldUntil'
+    local now, key = Rope.Now(), which .. 'HeldUntil'
     if against >= mine * 0.5 then rope[key] = now + 500 end
     if against < mine * 0.1 then rope[key] = nil end
     return now < (rope[key] or 0)
@@ -397,9 +420,9 @@ local function ApplyAnchorCoupling(rope, which, dt)
     local stateKey, graceKey = which .. 'LastCoupleType', which .. 'CoupleGraceUntil'
     if rope[stateKey] ~= endType then
         rope[stateKey] = endType
-        rope[graceKey] = GetGameTimer() + (cpl.AttachGraceMs or 400)
+        rope[graceKey] = Rope.Now() + (cpl.AttachGraceMs or 400)
     end
-    local nowMs = GetGameTimer()
+    local nowMs = Rope.Now()
     if nowMs < (rope.originCoupleGraceUntil or 0) or nowMs < (rope.tailCoupleGraceUntil or 0) then
         return noForce()
     end
@@ -537,11 +560,11 @@ function Rope.ApplyRopeLimit(rope, frameDt)
     rope.debugLimitDv, rope.debugReturnDv = 0, 0
     -- The pull back's speed so far: picked up again after a frame or two off (a car shuttling between two
     -- ropes opens this one now and then), started afresh after longer
-    local returning = rope.returnCmd and GetGameTimer() - (rope.returnAt or 0) < 300 and rope.returnCmd or nil
+    local returning = rope.returnCmd and Rope.Now() - (rope.returnAt or 0) < 300 and rope.returnCmd or nil
     -- Held by a player: a hand is not something the rope moves (players are never pulled). The pull by
     -- hand is the spring's, and past the stretch the rope leaves the hand (client/ui.lua).
     if rope.originType == 'held' or rope.tailType == 'held' then return end
-    local now = GetGameTimer()
+    local now = Rope.Now()
     if now < (rope.originCoupleGraceUntil or 0) or now < (rope.tailCoupleGraceUntil or 0) then return end
 
     local a = anchorThisFrame(rope, 'origin')
@@ -686,7 +709,7 @@ function Rope.ApplyRopeLimit(rope, frameDt)
     -- brakes the push grows until it beats them
     local closingNow = -opening
     local cmd = math.min(target, math.max(returning or 0.0, closingNow) + (cpl.ReturnAccel or 6.0) * dt)
-    rope.returnCmd, rope.returnAt = cmd, GetGameTimer()
+    rope.returnCmd, rope.returnAt = cmd, Rope.Now()
     local need = math.min(cmd - closingNow, (cpl.ReturnPull or 30.0) * dt)
     if need <= 0.0 then return end
     rope.debugReturnDv = need

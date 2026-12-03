@@ -105,6 +105,13 @@ Fixed: links at their own length (they carry the pull; a taut rope lies straight
 ceiling; classic's StiffRebound. CPU: the solver was 80-105 µs a frame against classic's 35-50 (the reach constraint
 ran on every rope, the inner loops were calls): reach only while someone hangs, the hot loops written out.
 
+**What a frame costs** (both engines, physics still every frame): who moves a car is asked once a frame, not three
+natives ten times a step; the game's clock is read once a frame (Rope.Now); a node moving sideways reuses its last
+clear look ahead for a wall while it goes on the same way less far than could bring a wall within reach (at 300 fps a
+ray each frame looked along the same 15 cm again and again); XPBD fills one settings table instead of making three a
+step, and rounds its substeps to the nearest (a 2.8 ms frame takes one). Classic behaves exactly as before (its trace
+matches main's to the last digit).
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |
@@ -121,7 +128,8 @@ ran on every rope, the inner loops were calls): reach only while someone hangs, 
 | Two parked cars on a slack rope: pushed / handbrakes / a node's move in the last second | none / on / 2 cm | none / on / 0 cm |
 | Car towing car, taut: the middle below the line at most / how fast it moves up and down | 0.65 m / 0.36 m/s | 0.37 m / 0.11 m/s (third test's version: 0.76 m/s) |
 | A car pulled by hand (grip 3000 N on 1.5 t) | | at most 1.9 m/s² |
-| Cost a second, plain Lua 5.4, rope between posts, at 60 / 300 fps | 34 / 168 ms | 7 / 20 ms (first version 12 / 59) |
+| Cost a second, plain Lua 5.4, rope between posts, at 60 / 300 fps | 31 / 159 ms | 6 / 17 ms (first version 12 / 59) |
+| Game calls a step, a car towing a car at 360 fps (rays) | 58 (was 122: 11 rays) | 53 (was 96: 11 rays); 7 rays |
 
 What the harness cannot show: how GTA's own physics answers a push. Its cars are simple (mass, rolling friction, a
 handbrake, brakes for a parked truck, a driver holding a speed). /test rope is the check against the real game.

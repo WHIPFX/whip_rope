@@ -63,28 +63,30 @@ function X.On()
     return Config.Physics ~= nil and Config.Physics.Solver == 'xpbd'
 end
 
---- The settings, read each step (the settings page changes them live), with their defaults.
+--- The settings, read each step (the settings page changes them live), with their defaults. One table, filled afresh
+--- each time (a new one every step was the most of what this engine left for Lua's collector).
+local current = {}
 local function settings()
     local c = Config.Xpbd or {}
-    return {
-        substeps = math.floor(math.max(1, math.min(64, num(c.Substeps, 8)))),
-        ropeMass = math.max(0.05, num(c.RopeMass, 1.5)),
-        stretch = math.max(0.001, num(c.Stretch, 0.15)),
-        ratedPull = math.max(100.0, num(c.RatedPull, 7500.0)),
-        stiffPull = math.max(0.0, num(c.StiffPull, 36000.0)),
-        minPull = math.max(0.0, num(c.MinPull, 75.0)),
-        hard = math.max(0.0, num(c.HardStretch, 0.35)),
-        damping = math.max(0.0, math.min(1.0, num(c.Damping, 0.3))),
-        pullDamping = math.max(0.0, num(c.PullDamping, 1050.0)),
-        rebound = math.max(0.05, math.min(1.0, num(c.Rebound, 0.6))),
-        stiffRebound = math.max(0.0, math.min(1.0, num(c.StiffRebound, 0.15))),
-        bend = math.max(0.0, math.min(1.0, num(c.Bend, 0.0))),
-        hangMass = math.max(1.0, num(c.HangMass, 80.0)),
-        grip = math.max(10.0, num(c.Grip, 3000.0)),
-        maxAccel = math.max(1.0, num(c.MaxAcceleration, 20.0)),
-        breaking = c.Breaking == true,
-        breakAt = math.max(1000.0, num(c.BreakAt, 120000.0)),
-    }
+    local t = current
+    t.substeps = math.floor(math.max(1, math.min(64, num(c.Substeps, 8))))
+    t.ropeMass = math.max(0.05, num(c.RopeMass, 1.5))
+    t.stretch = math.max(0.001, num(c.Stretch, 0.15))
+    t.ratedPull = math.max(100.0, num(c.RatedPull, 7500.0))
+    t.stiffPull = math.max(0.0, num(c.StiffPull, 36000.0))
+    t.minPull = math.max(0.0, num(c.MinPull, 75.0))
+    t.hard = math.max(0.0, num(c.HardStretch, 0.35))
+    t.damping = math.max(0.0, math.min(1.0, num(c.Damping, 0.3)))
+    t.pullDamping = math.max(0.0, num(c.PullDamping, 1050.0))
+    t.rebound = math.max(0.05, math.min(1.0, num(c.Rebound, 0.6)))
+    t.stiffRebound = math.max(0.0, math.min(1.0, num(c.StiffRebound, 0.15)))
+    t.bend = math.max(0.0, math.min(1.0, num(c.Bend, 0.0)))
+    t.hangMass = math.max(1.0, num(c.HangMass, 80.0))
+    t.grip = math.max(10.0, num(c.Grip, 3000.0))
+    t.maxAccel = math.max(1.0, num(c.MaxAcceleration, 20.0))
+    t.breaking = c.Breaking == true
+    t.breakAt = math.max(1000.0, num(c.BreakAt, 120000.0))
+    return t
 end
 X.Settings = settings
 
@@ -104,12 +106,13 @@ local function stiffnessAt(cfg, x, L)
     return pullAt(cfg, x, L) / x * L
 end
 
---- How many substeps a step of `dt` is cut into: Xpbd.Substeps a 1/60 s, at least one (a step at 300 fps is a fifth of
---- that, so it takes two, not eight). Without dt: Xpbd.Substeps. client/contact.lua runs them one at a time.
+--- How many substeps a step of `dt` is cut into: Xpbd.Substeps a 1/60 s, to the nearest, at least one (a step at 300
+--- fps is a fifth of 1/60 s: one substep, not eight; each substep is within half as long again of the length Substeps
+--- gives). Without dt: Xpbd.Substeps. client/contact.lua runs them one at a time.
 function X.Passes(dt)
-    local per = settings().substeps
+    local per = math.floor(math.max(1, math.min(64, num(Config.Xpbd and Config.Xpbd.Substeps, 8))))
     if not dt or dt <= 0 then return per end
-    return math.max(1, math.min(64, math.ceil(per * dt / REF_DT - 1e-6)))
+    return math.max(1, math.min(64, math.floor(per * dt / REF_DT + 0.5)))
 end
 
 -- The per-rope solve state: rope.xp. Scalar arrays (positions, last positions, speeds, inverse masses) so the inner
@@ -238,7 +241,7 @@ function X.Begin(rope, dt)
         rope.storedEnergy, rope.isSnapBackActive = 0, false
         rope.returnCmd = nil
     end
-    local now = GetGameTimer()
+    local now = Rope.Now()
     local n = s.n
     s.dt, s.cfg = dt, cfg
     s.substeps = X.Passes(dt)
