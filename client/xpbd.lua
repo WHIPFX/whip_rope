@@ -710,14 +710,24 @@ end
 
 --- The most the rope may pull body end `e` with (N): MaxAcceleration on the lighter of the two things it pulls (the
 --- other while it moves freely), never less than a car's worth; and each thing's own most (classic's ceiling).
-local function ceilingFor(cfg, e, other)
+local PULLED = { x = 0.0, y = 0.0, z = 0.0 }   -- (the way an end is pulled, for Rope.Phys.pullAgainst: no new table)
+
+--- The most the rope may pull `e` with (N), pulled the way (px, py, pz). As classic's: the other end counts as a body
+--- only while it moves freely (still, or held back by other ropes, it is an anchor like a post); MaxAcceleration on
+--- the lighter of the two moving things, each its own most; and the ceiling limits NET acceleration, so other ropes
+--- pulling `e` the other way add to it. (Without that, a tank towing 8 parked cars in a line pulled the first with 30
+--- kN and no more, the second rope held it back as hard, nothing moved down the line and the tank's rope stretched
+--- 700%, in game 4 Dec. Classic pulled the first with 200 kN, and the line followed car by car.)
+local function ceilingFor(cfg, rope, e, other, px, py, pz)
     local kg = e.mass
-    local otherKg = other.role == 'body' and not other.still and other.mass or nil
+    local otherKg = other.role == 'body' and not other.still and not Rope.Phys.heldByOthers(rope, other.which)
+        and other.mass or nil
     local ref = otherKg and math.min(kg, otherKg) or kg
     local most = cfg.maxAccel * math.max(BASE_KG, ref)
     most = math.min(most, (e.isVehicle and VEHICLE_MOST or PROP_MOST) * kg)
     if otherKg then most = math.min(most, (other.isVehicle and VEHICLE_MOST or PROP_MOST) * otherKg) end
-    return most
+    PULLED.x, PULLED.y, PULLED.z = px, py, pz
+    return most + Rope.Phys.pullAgainst(rope, e.entity, PULLED)
 end
 
 --- Two driven cars on one rope (the other end another game's): a strap, nothing given back once they come together
@@ -790,8 +800,8 @@ function X.Ends(rope, dt)
     -- truck at the other end take 122 kN while the car felt 30 kN, and the rope flung the car back.)
     local hand = e1.role == 'hand' or e2.role == 'hand'
     local ceiling = math.huge
-    if e1.role == 'body' then ceiling = math.min(ceiling, ceilingFor(cfg, e1, e2)) end
-    if e2.role == 'body' then ceiling = math.min(ceiling, ceilingFor(cfg, e2, e1)) end
+    if e1.role == 'body' then ceiling = math.min(ceiling, ceilingFor(cfg, rope, e1, e2, ax, ay, az)) end
+    if e2.role == 'body' then ceiling = math.min(ceiling, ceilingFor(cfg, rope, e2, e1, bx, by, bz)) end
     if hand then ceiling = math.min(ceiling, cfg.grip) end
     local pull = d > 1e-3 and pullBetween(s, cfg, d, rate, ceiling) or 0.0
     local atGrip = hand and pull >= cfg.grip * 0.97
@@ -850,14 +860,28 @@ function X.Ends(rope, dt)
     if s.tethered and d > hardAt and rate > 0.0 then
         local w1 = e1.role == 'body' and 1.0 / e1.mass or 0.0
         local w2 = e2.role == 'body' and 1.0 / e2.mass or 0.0
+        -- (A still end holds; the one that moves takes it all. An end other ropes hold back is yanked as any: at its
+        -- hard stop the rope is a chain, and drags what it is tied to, which drags what is tied to that. Held, as
+        -- classic holds it, a tank towing 8 cars in a line was stopped at the first rope's hard stop and the line
+        -- stalled, 4 Dec.)
         if w1 > 0.0 and w2 > 0.0 and e1.still ~= e2.still then
             if e1.still then w1 = 0.0 else w2 = 0.0 end
         end
         if w1 + w2 > 0.0 then
-            local j = math.min(rate / (w1 + w2), BACKSTOP * BASE_KG * dt)
-            -- With the pull above, never more than half as much again as the rope's ceiling: a hard stop is felt, never
-            -- a kick that flings a car (it only ever takes speed out). A hand holds no harder than its grip.
-            local most2 = hand and cfg.grip or BACKSTOP_SHARE * ceiling
+            -- No thing takes more than BACKSTOP (m/s²) from it: a car's worth on a car, a tank's on a tank (capped as a
+            -- car's force, a tank drove on and the rope stretched for ever, 4 Dec)
+            local j = math.min(rate / (w1 + w2), BACKSTOP * dt / math.max(w1, w2))
+            -- With the pull above, never more than half as much again as the rope's ceiling (both ends free), or as
+            -- the ceiling of the one thing it slows (the other still: a car on a parked truck is stopped as hard as it
+            -- could pull, a tank as a tank): a hard stop felt, never a kick. A hand holds no harder than its grip.
+            local most2
+            if hand then
+                most2 = cfg.grip
+            elseif w1 > 0.0 and w2 > 0.0 then
+                most2 = BACKSTOP_SHARE * ceiling
+            else
+                most2 = BACKSTOP_SHARE * cfg.maxAccel * math.max(BASE_KG, w1 > 0.0 and e1.mass or e2.mass)
+            end
             j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)
             if w1 > 0.0 and Rope.Phys.weMove(e1.entity) then give(rope, e1, ax * j * w1, ay * j * w1, az * j * w1) end
             if w2 > 0.0 and Rope.Phys.weMove(e2.entity) then give(rope, e2, bx * j * w2, by * j * w2, bz * j * w2) end

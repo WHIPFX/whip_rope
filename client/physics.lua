@@ -1041,6 +1041,8 @@ Rope.Phys = {
     trackStill = trackStill,
     isStill = isStill,
     drivenAway = drivenAway,
+    pullAgainst = pullAgainst,
+    heldByOthers = heldByOthers,
     push = push,
     IMPULSE_FELT = IMPULSE_FELT,   -- the share of an impulse a car feels (WHAT A CAR FEELS OF A PUSH)
 }

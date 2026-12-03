@@ -48,12 +48,18 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    **StiffRebound** (0.15) of what is past it. **One pull for both ends** (a rope pulls each end as hard), within the
    rope's one ceiling: **MaxAcceleration** (20 m/s²) on the lighter of the two things it pulls (never less than a 1.5 t
    car's worth), a vehicle's 60 m/s² or a prop's 20 m/s² of its own, and a hand's **Grip** when a hand holds an end.
+   As classic's: the other end counts as a thing it pulls only while it moves freely (still, or held back by other
+   ropes, it is an anchor), and the ceiling limits net acceleration: other ropes pulling an end the other way add to
+   it (a tank towing 8 cars in a line, each tied to the one ahead, drags them all; without it the first rope pulled 30
+   kN, nothing moved down the line, and the tank's rope stretched 700%).
    Handed to each car or prop this game moves (Rope.Phys.push) once the rope is taut and pulls with **MinPull** (75 N)
    or more, **whole**: a car feels half of any impulse GTA's ApplyForceToEntity gives it (measured in game, whip_test's
    Rope logic: 49.9% every way of giving it, its speed set in full; Rope.Phys.IMPULSE_FELT), so XPBD gives a car twice
    its pull. Classic, as on main, gives it once, and its cars feel half (tuned so in game). The harness models it. Past the
    **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by what each weighs (a still one
-   holds), the pull and it together at most half as much again as that ceiling. Between two driven cars on one rope it
+   holds), the pull and it together at most half as much again as that ceiling (the other still: as the ceiling of
+   the one it slows, a tank's on a tank), and at most 40 m/s² from any one thing. An end other ropes hold back is
+   dragged by it like any other: at its hard stop the rope is a chain. Between two driven cars on one rope it
    is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N) is the pull and the
    rope's own load; rope.originPullN / tailPullN what a car or prop there is pulled with (0 when nothing is, so the
    rope may rest). A hand at its grip counts up rope.originGripFor / tailGripFor (client/drag.lua drags the player or

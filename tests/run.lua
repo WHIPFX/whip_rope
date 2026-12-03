@@ -734,6 +734,48 @@ test('catch_falling_cars', function()
     end
 end)
 
+test('tank_chain', function()
+    -- Seen in game (4 Dec): a tank towing 8 parked cars in a line, each tied to the one ahead. XPBD pulled the first car
+    -- with 30 kN and no more (its ceiling, on the lighter of the two: the car), the second rope held it back as hard,
+    -- nothing moved down the line, and the hard stop could not hold a tank (capped as a car's force): the tank's rope
+    -- stretched 700%. Now, as classic: other ropes pulling a car back add to what may pull it, and the hard stop takes
+    -- up to its acceleration from whatever it slows; at the hard stop the rope drags what it is tied to like a chain.
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine, { ['Drag.Enabled'] = false })
+        local tank = H.addVehicle({ pos = vec(0, 8, 0.7), heading = 0.0, driver = true, targetSpeed = 6.0, engine = 4.0,
+            mass = 60000.0, netId = 100 })
+        local cars, ropes = {}, {}
+        for i = 1, 8 do
+            cars[i] = H.addVehicle({ pos = vec(0, -6.5 * (i - 1), 0.7), heading = 0.0, mass = 1500.0, netId = i, brakes = 6.0 })
+        end
+        local function tie(ahead, behind, back)
+            return H.rope({ origin = { vehicle = ahead, offset = vec(0, -back, 0) }, tail = { vehicle = behind, offset = vec(0, 2.2, 0) },
+                count = 17, link = 0.25 })
+        end
+        ropes[1] = tie(tank, cars[1], 5.0)
+        for i = 2, 8 do ropes[i] = tie(cars[i - 1], cars[i], 2.2) end
+        local last0 = H.entity(cars[8]).pos
+        local longest = 0.0
+        H.run(10.0, 60, function()
+            local r = ropes[1]
+            local d = 0.0
+            for k = 2, #r.nodes do d = d + #(r.nodes[k].position - r.nodes[k - 1].position) end
+            longest = math.max(longest, d / H.natural(r) - 1)
+        end)
+        local moved = H.entity(cars[8]).pos.y - last0.y
+        local fine = true
+        for _, r in ipairs(ropes) do fine = fine and H.finite(r) end
+        print(('  %-7s the last of 8 cars moved %s m in 10 s; the tank\'s rope stretched %s%% at most'):format(engine,
+            fmt(moved), fmt(longest * 100)))
+        check(fine, engine .. ': finite')
+        if engine == 'xpbd' then
+            check(moved > 5.0, 'xpbd: the pull passes down the line: the last car moves (' .. fmt(moved) .. ' m)')
+            check(longest < 1.5, 'xpbd: the tank\'s rope never stretches without end (' .. fmt(longest * 100) .. '%)')
+        end
+    end
+end)
+
 test('hand_lets_go', function()
     -- Holding a rope tied to a car that drives off: past a moment at the grip, the hold loop lets go
     H.reset()
