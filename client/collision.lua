@@ -60,6 +60,8 @@ local function refreshPedCache()
         local e = list[n]
         if not e then e = {}; list[n] = e end
         e.ped, e.x, e.y, e.z = ped, c.x, c.y, c.z
+        -- Sitting in a vehicle: they push nothing (the vehicle is what the rope meets: Config.WorldCollision.Vehicles)
+        e.seated = GetVehiclePedIsIn(ped, false) ~= 0
     end
     for i = #list, n + 1, -1 do list[i] = nil end
 end
@@ -122,38 +124,39 @@ function Rope.ApplyPlayerInteraction(rope, dt)
     local nodeCheckSpacing = math.max(1, math.floor(cfg.Radius / link))
 
     for _, entry in ipairs(Rope.PedCache.peds) do
-        if entry.x >= minX - r and entry.x <= maxX + r
+        if not entry.seated and entry.x >= minX - r and entry.x <= maxX + r
             and entry.y >= minY - r and entry.y <= maxY + r
             and entry.z >= minZ - r and entry.z <= maxZ + r then
             local ped = entry.ped
-            if DoesEntityExist(ped) and not IsEntityDead(ped) and not onTheRope(ped, rope) then
-                local pedVel = GetEntityVelocity(ped)
-                local pedSpeed = #pedVel
-                local isRagdoll = IsPedRagdoll(ped)
+            -- Moving or tumbling first (two natives: someone standing by costs no more), then the rest. (A ped gone
+            -- reads no speed and no tumble, so asking those first changes nothing.)
+            local pedVel = GetEntityVelocity(ped)
+            local pedSpeed = #pedVel
+            local isRagdoll = pedSpeed < 0.3 and IsPedRagdoll(ped) or false
+            if (pedSpeed >= 0.3 or isRagdoll) and DoesEntityExist(ped) and not IsEntityDead(ped)
+                and not onTheRope(ped, rope) then
+                if pedSpeed >= 0.3 then isRagdoll = IsPedRagdoll(ped) end
+                local pedPos = GetEntityCoords(ped)
+                local force
+                if isRagdoll then
+                    force = cfg.RagdollForce
+                elseif pedSpeed > 5.0 then
+                    force = cfg.RunForce
+                else
+                    force = cfg.WalkForce
+                end
 
-                if pedSpeed >= 0.3 or isRagdoll then
-                    local pedPos = GetEntityCoords(ped)
-                    local force
-                    if isRagdoll then
-                        force = cfg.RagdollForce
-                    elseif pedSpeed > 5.0 then
-                        force = cfg.RunForce
-                    else
-                        force = cfg.WalkForce
-                    end
-
-                    for i = 1, nodeCount, nodeCheckSpacing do
-                        local node = nodes[i]
-                        if not node.pinned then
-                            local pushDir = node.position - pedPos
-                            local dist = #pushDir
-                            if dist < cfg.Radius and dist > 0.01 then
-                                pushDir = pushDir / dist
-                                local pushStrength = force * (1.0 - dist / cfg.Radius) * k
-                                node.position = node.position + pushDir * pushStrength
-                                if pedSpeed > 0.5 then
-                                    node.position = node.position + (pedVel / pedSpeed) * (pushStrength * 0.5)
-                                end
+                for i = 1, nodeCount, nodeCheckSpacing do
+                    local node = nodes[i]
+                    if not node.pinned then
+                        local pushDir = node.position - pedPos
+                        local dist = #pushDir
+                        if dist < cfg.Radius and dist > 0.01 then
+                            pushDir = pushDir / dist
+                            local pushStrength = force * (1.0 - dist / cfg.Radius) * k
+                            node.position = node.position + pushDir * pushStrength
+                            if pedSpeed > 0.5 then
+                                node.position = node.position + (pedVel / pedSpeed) * (pushStrength * 0.5)
                             end
                         end
                     end

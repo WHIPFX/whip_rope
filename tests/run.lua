@@ -340,6 +340,67 @@ test('taut_settles', function()
     end
 end)
 
+test('people_push', function()
+    -- People walking through a rope push it; someone standing on it does not, nor someone sitting in a car (the car is
+    -- what the rope meets). Each against the same run with nobody there (the rope is still settling), and what each
+    -- costs a step in game calls over that (a driver beside the rope cost seven a step, for a push that cannot happen).
+    local COUNTED = { 'GetEntityVelocity', 'IsPedRagdoll', 'DoesEntityExist', 'IsEntityDead', 'GetEntityCoords',
+        'GetPlayerFromServerId', 'GetPlayerPed' }
+    local function run(engine, kind)
+        H.reset()
+        H.config(engine)
+        local rope = H.rope({ origin = { fixed = vec(0, 0, 0.3) }, tail = { fixed = vec(5, 0, 0.3) } })
+        H.run(3.0, 60)
+        local ped = nil
+        if kind then
+            local car = kind == 'seated' and H.addVehicle({ pos = vec(2.5, -3, 0.7), netId = 7 }) or nil
+            ped = H.addEntity({ kind = 'ped', pos = vec(2.5, -3, 0.3), mass = 80, frozen = true, seatedIn = car })
+        end
+        local calls, saved = 0, {}
+        for _, name in ipairs(COUNTED) do
+            local f = _G[name]
+            saved[name] = f
+            _G[name] = function(...) calls = calls + 1 return f(...) end
+        end
+        local steps = 0
+        H.run(4.0, 60, function()
+            steps = steps + 1
+            if ped then
+                local e = H.entity(ped)
+                if kind == 'standing' then
+                    e.vel, e.pos = vec(0, 0, 0), vec(2.5, 0.0, 0.3)
+                else
+                    e.vel = vec(0, 1.5, 0)
+                    e.pos = e.pos + vec(0, 1.5 / 60, 0)
+                end
+            end
+        end)
+        for name, f in pairs(saved) do _G[name] = f end
+        local at = {}
+        for i = 1, #rope.nodes do at[i] = rope.nodes[i].position end
+        return at, calls / steps
+    end
+    local function apart(a, b)
+        local most = 0.0
+        for i = 1, #a do most = math.max(most, #(a[i] - b[i])) end
+        return most
+    end
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        local none, c0 = run(engine, nil)
+        local walk, cw = run(engine, 'walking')
+        local stand, cs = run(engine, 'standing')
+        local seated, cc = run(engine, 'seated')
+        print(('  %-7s the rope moved by them: walking %s m, standing on it %s m, sitting in a car %s m; game calls a step over nobody there: %s / %s / %s'):format(
+            engine, fmt(apart(walk, none)), fmt(apart(stand, none)), fmt(apart(seated, none)), fmt(cw - c0), fmt(cs - c0), fmt(cc - c0)))
+        check(apart(walk, none) > 0.1, engine .. ': someone walking through the rope pushes it')
+        check(apart(stand, none) < 0.01, engine .. ': someone standing on it does not')
+        check(apart(seated, none) < 0.01, engine .. ': nor someone sitting in a car')
+        check(cs - c0 <= 2.01, engine .. ': someone standing by costs at most two game calls a step (' .. fmt(cs - c0) .. ')')
+        -- (but the look at who is about, every 300 ms, spread over the steps)
+        check(cc - c0 <= 0.1, engine .. ': someone sitting in a car costs nothing a step (' .. fmt(cc - c0) .. ')')
+    end
+end)
+
 test('braked_truck', function()
     -- What the game showed (3 Dec): a strong car on a rope to a parked Benson. GTA holds a parked truck on its brakes
     -- (about 8 m/s², whatever its handbrake), and classic, rightly, cannot move it. XPBD's first version solved the

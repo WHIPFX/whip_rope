@@ -118,6 +118,14 @@ rope: one made taut between two parked cars, and one held at 105% by a strong ca
 pass always ran from the origin. Fixed: a taut rope's swing across its line is damped (TAUT_SWING, against the line's own
 speed, so a rope dragged along is left alone), and every pass runs from both ends inward.
 
+**Sixth and seventh tests.** XPBD 252 us a frame (classic 281); with the ground on the grid, 4% less in both (a wash:
+it helps a still rope and costs a moving one over new ground); with props, cars and people off, 7% less, nearly all of
+it people. So: XPBD's solver passes over the nodes merged (the speed and the move in one pass; the nodes not read back
+when nothing has moved them; one pass at the end for each node's speed, the taut damping and its last position: XPBD's
+numbers to the last digit as before), and people: someone sitting in a vehicle pushes nothing (it was a driver's seat
+walking through the rope; the vehicle is what the rope meets), and someone standing by costs two game calls a step
+instead of four or more.
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |

@@ -72,6 +72,8 @@ function H.reset()
         Rope.HangingPlayers = {}
         Rope.Lag, Rope.TheirSpan, Rope.Driven = {}, {}, {}
         Rope.Frame = 0
+        -- (who is about is looked at again: the clock starts again from nought)
+        if Rope.PedCache then Rope.PedCache.lastUpdate, Rope.PedCache.peds = -1e9, {} end
     end
     W.pedId = H.addEntity({ kind = 'ped', pos = vec(0, 0, 1.0), mass = 80, frozen = true })
 end
@@ -272,7 +274,16 @@ N.IsEntityAVehicle = function(e) local x = ent(e); return x ~= nil and x.kind ==
 N.GetEntityModel = function(e) local x = ent(e); return x and (x.model or 1) or 0 end
 N.GetPedBoneIndex = function() return 0 end
 N.GetWorldPositionOfEntityBone = function(e) if e == W.pedId then return W.handPos end return N.GetEntityCoords(e) end
-N.GetGamePool = function() return {} end
+N.GetGamePool = function(pool)
+    -- The people about (CPed): every entity of kind 'ped' a test added (the player's own is not one)
+    local out = {}
+    if pool == 'CPed' then
+        for id, e in pairs(W.entities) do if e.kind == 'ped' then out[#out + 1] = id end end
+        table.sort(out)
+    end
+    return out
+end
+N.IsEntityDead = function(e) local x = ent(e); return x ~= nil and x.dead == true end
 N.StartExpensiveSynchronousShapeTestLosProbe = function(x1, y1, z1, x2, y2, z2)
     local id = nextProbe
     nextProbe = nextProbe + 1
@@ -288,8 +299,8 @@ N.GetShapeTestResult = function(id)
     return 2, r[1] and 1 or 0, r[2], r[3], 0
 end
 N.IsPedDeadOrDying = function() return false end
-N.IsPedRagdoll = function() return false end
-N.GetVehiclePedIsIn = function() return 0 end
+N.IsPedRagdoll = function(e) local x = ent(e); return x ~= nil and x.ragdoll == true end
+N.GetVehiclePedIsIn = function(e) local x = ent(e); return x and x.seatedIn or 0 end
 N.Wait = function(ms)
     -- In a thread run by the harness (H.runThreads), a wait is a frame (or ms) gone by
     if H.inThread then

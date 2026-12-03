@@ -319,11 +319,13 @@ function X.Begin(rope, dt)
     s.gripCap = cfg.grip * s.h * s.h
     s.substep = 0
     s.hang = hang
-    -- The ends where this step starts them (the rest are where they were): the solve reads the nodes
+    -- The ends where this step starts them (the rest are where they were). The arrays are the nodes now: the solve
+    -- need not read them again unless something moves them first.
     for k = 1, 2 do
         local i = s.ends[k].idx
         if s.ends[k].role ~= 'loose' then nodes[i].position = vector3(x[i], y[i], z[i]) end
     end
+    s.fresh, s.written = true, false
     WhipCost.stop('rope: step, solver', cost)
 end
 
@@ -399,18 +401,16 @@ local function substep(s, k)
     local x, y, z, px, py, pz, vx, vy, vz, w = s.x, s.y, s.z, s.px, s.py, s.pz, s.vx, s.vy, s.vz, s.w
     local e1, e2 = s.ends[1], s.ends[2]
 
-    -- The speed from where the last substep left it (ropes against each other may have moved nodes since)
-    if s.pending then
-        for i = 1, n do
-            vx[i], vy[i], vz[i] = (x[i] - px[i]) / h, (y[i] - py[i]) / h, (z[i] - pz[i]) / h
-        end
-    end
-
-    -- Gravity on the rope, the air's damping, and on by its speed
+    -- The speed from where the last substep left it (ropes against each other may have moved nodes since); then
+    -- gravity on the rope, the air's damping, and on by its speed. One pass over the nodes for both.
     local g = Config.Physics.Gravity
     local gx, gy, gz = g.x * h, g.y * h, g.z * h
     local keep = (Config.Physics.Damping or 0.99) ^ (h / REF_DT)
+    local pending = s.pending
     for i = 1, n do
+        if pending then
+            vx[i], vy[i], vz[i] = (x[i] - px[i]) / h, (y[i] - py[i]) / h, (z[i] - pz[i]) / h
+        end
         px[i], py[i], pz[i] = x[i], y[i], z[i]
         if w[i] > 0.0 then
             local ux, uy, uz = (vx[i] + gx) * keep, (vy[i] + gy) * keep, (vz[i] + gz) * keep
@@ -550,77 +550,84 @@ local function substep(s, k)
 end
 
 --- Substeps `from` to `to` of this step (Rope.StepSolve's parts: client/contact.lua runs them one at a time). The nodes
---- read as it starts (ropes against each other may have moved them) and written back as it ends.
+--- read as it starts, unless the solve's arrays are them already (X.Begin read them and nothing has moved them since;
+--- between passes ropes against each other move them), and written back as it ends.
 function X.Solve(rope, from, to)
     local s = rope.xp
     if not s or not s.cfg then return end
     local cost = WhipCost.start()
-    readNodes(rope, s)
+    if not s.fresh then readNodes(rope, s) end
+    s.fresh = false
     for k = from, math.min(to, s.substeps) do substep(s, k) end
     writeNodes(rope, s)
+    s.written = true
     WhipCost.stop('rope: step, solver', cost)
 end
 
 --- The end of the solve: speeds back into the nodes (as Verlet's last positions, so collision and classic read them
---- as they always have), then the ground and the walls.
+--- as they always have), then the ground and the walls. One pass over the nodes: each one's speed, a NaN looked for,
+--- a taut rope's swing damped, and its last position written.
 function X.World(rope, dt)
     local s = rope.xp
     if not s or not s.cfg then return end
     local cost = WhipCost.start()
-    readNodes(rope, s)
+    -- The nodes as the solve left them: its arrays, unless ropes held apart after the last pass moved them
+    if not s.written or Rope.Carrying() then readNodes(rope, s) end
+    s.written = false
     local n, h = s.n, s.h
     local x, y, z, px, py, pz, vx, vy, vz = s.x, s.y, s.z, s.px, s.py, s.pz, s.vx, s.vy, s.vz
-    local bad = false
-    for i = 1, n do
-        if s.pending then
-            vx[i], vy[i], vz[i] = (x[i] - px[i]) / h, (y[i] - py[i]) / h, (z[i] - pz[i]) / h
-        end
-        if x[i] ~= x[i] or y[i] ~= y[i] or z[i] ~= z[i] or vx[i] ~= vx[i] then bad = true end
-    end
-    s.pending = false
-    if bad then
-        -- Something went wrong (a NaN): laid out afresh between its ends, never left broken
-        rope.xp = nil
-        Rope.SettleRope(rope)
-        WhipCost.stop('rope: step, solver', cost)
-        return
-    end
 
     -- A TAUT ROPE'S SWING ACROSS ITS LINE (a skipping rope's wave): TAUT_SWING of each node's speed across the line
     -- between the ends, against the line's own speed there, per 1/60 s. Neighbours move almost together in that wave,
     -- so the damping between them hardly touched it: a rope made taut, or held taut by a car shaking at the end of it,
     -- waved up and down for seconds. Only while taut: a slack rope swings, and a rope dragged along is left alone.
     local e1, e2 = s.ends[1], s.ends[2]
+    local cut, ux, uy, uz, ax, ay, az, bx, by, bz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     if s.tethered then
         local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
         local d = math.sqrt(dx * dx + dy * dy + dz * dz)
         if d > 1e-3 and d >= s.L * TAUT_AT then
-            local ux, uy, uz = dx / d, dy / d, dz / d
-            local cut = 1.0 - (1.0 - TAUT_SWING) ^ (dt / REF_DT)
-            local ax, ay, az = e1.vx, e1.vy, e1.vz
-            local bx, by, bz = e2.vx - ax, e2.vy - ay, e2.vz - az
-            for i = 2, n - 1 do
-                local f = (i - 1) / (n - 1)
-                local rx, ry, rz = vx[i] - (ax + bx * f), vy[i] - (ay + by * f), vz[i] - (az + bz * f)
-                local along = rx * ux + ry * uy + rz * uz
-                vx[i] = vx[i] - (rx - ux * along) * cut
-                vy[i] = vy[i] - (ry - uy * along) * cut
-                vz[i] = vz[i] - (rz - uz * along) * cut
-            end
+            ux, uy, uz = dx / d, dy / d, dz / d
+            cut = 1.0 - (1.0 - TAUT_SWING) ^ (dt / REF_DT)
+            ax, ay, az = e1.vx, e1.vy, e1.vz
+            bx, by, bz = e2.vx - ax, e2.vy - ay, e2.vz - az
         end
     end
 
+    local pending = s.pending
+    s.pending = false
     local nodes = rope.nodes
+    local fastest = MAX_NODE_SPEED * MAX_NODE_SPEED
     for i = 1, n do
+        if pending then
+            vx[i], vy[i], vz[i] = (x[i] - px[i]) / h, (y[i] - py[i]) / h, (z[i] - pz[i]) / h
+        end
+        if x[i] ~= x[i] or y[i] ~= y[i] or z[i] ~= z[i] or vx[i] ~= vx[i] then
+            -- Something went wrong (a NaN): laid out afresh between its ends, never left broken
+            rope.xp = nil
+            Rope.SettleRope(rope)
+            WhipCost.stop('rope: step, solver', cost)
+            return
+        end
         local node = nodes[i]
         if not node.pinned then
-            -- No faster than MAX_NODE_SPEED (the constraints' corrections can add to what the prediction was capped at)
-            local sp = vx[i] * vx[i] + vy[i] * vy[i] + vz[i] * vz[i]
-            if sp > MAX_NODE_SPEED * MAX_NODE_SPEED then
-                local m = MAX_NODE_SPEED / math.sqrt(sp)
-                vx[i], vy[i], vz[i] = vx[i] * m, vy[i] * m, vz[i] * m
+            local wx, wy, wz = vx[i], vy[i], vz[i]
+            if cut > 0.0 and i > 1 and i < n then
+                local f = (i - 1) / (n - 1)
+                local rx, ry, rz = wx - (ax + bx * f), wy - (ay + by * f), wz - (az + bz * f)
+                local along = rx * ux + ry * uy + rz * uz
+                wx = wx - (rx - ux * along) * cut
+                wy = wy - (ry - uy * along) * cut
+                wz = wz - (rz - uz * along) * cut
             end
-            node.previousPosition = vector3(x[i] - vx[i] * dt, y[i] - vy[i] * dt, z[i] - vz[i] * dt)
+            -- No faster than MAX_NODE_SPEED (the constraints' corrections can add to what the prediction was capped at)
+            local sp = wx * wx + wy * wy + wz * wz
+            if sp > fastest then
+                local m = MAX_NODE_SPEED / math.sqrt(sp)
+                wx, wy, wz = wx * m, wy * m, wz * m
+            end
+            vx[i], vy[i], vz[i] = wx, wy, wz
+            node.previousPosition = vector3(x[i] - wx * dt, y[i] - wy * dt, z[i] - wz * dt)
         end
     end
     WhipCost.stop('rope: step, solver', cost)
