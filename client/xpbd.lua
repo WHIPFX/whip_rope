@@ -713,15 +713,38 @@ function X.Ends(rope, dt)
     local nodes = rope.nodes
     local e1, e2 = s.ends[1], s.ends[2]
 
-    -- The span between the ends (where they are now), which way, and how fast it opens
+    -- How long the rope runs between its ends (where they are now), which way each end is pulled (a for the origin,
+    -- b for the tail), and how fast it opens: straight from end to end, or, CAUGHT ON ANOTHER ROPE (rope.wrap, with
+    -- ropes taking each other's weight: client/contact.lua), from each end to where it rests and between, each end
+    -- pulled toward where it rests (as classic). Straight, a rope hung over another between two cars read as slack (the
+    -- cars hang side by side), and they fell. (ux, uy, uz: the straight line, origin to tail, for the two-games strap.)
     local d, ux, uy, uz, rate = 0.0, 0.0, 0.0, 0.0, 0.0
+    local ax, ay, az, bx, by, bz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     if s.tethered then
         local dx, dy, dz = e2.tx - e1.tx, e2.ty - e1.ty, e2.tz - e1.tz
-        d = math.sqrt(dx * dx + dy * dy + dz * dz)
-        if d > 1e-3 then
-            ux, uy, uz = dx / d, dy / d, dz / d
-            rate = (e2.vx - e1.vx) * ux + (e2.vy - e1.vy) * uy + (e2.vz - e1.vz) * uz
+        local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if straight > 1e-3 then ux, uy, uz = dx / straight, dy / straight, dz / straight end
+        local w = rope.wrap
+        if w then
+            local fx, fy, fz = w.first.x - e1.tx, w.first.y - e1.ty, w.first.z - e1.tz
+            local lx, ly, lz = w.last.x - e2.tx, w.last.y - e2.ty, w.last.z - e2.tz
+            local fa = math.sqrt(fx * fx + fy * fy + fz * fz)
+            local lb = math.sqrt(lx * lx + ly * ly + lz * lz)
+            if fa > 0.01 and lb > 0.01 then
+                d = fa + w.inner + lb
+                ax, ay, az = fx / fa, fy / fa, fz / fa
+                bx, by, bz = lx / lb, ly / lb, lz / lb
+            else
+                w = nil
+            end
         end
+        if not w and straight > 1e-3 then
+            d = straight
+            ax, ay, az = ux, uy, uz
+            bx, by, bz = -ux, -uy, -uz
+        end
+        -- (each end moving away from where it is pulled opens it)
+        rate = -(e1.vx * ax + e1.vy * ay + e1.vz * az) - (e2.vx * bx + e2.vy * by + e2.vz * bz)
     end
     -- ONE PULL FOR BOTH ENDS (a rope pulls each end as hard): within the rope's one ceiling, the lower of what each
     -- car or prop on it may take and a hand's grip. (Each end with its own ceiling, a car stuck at full throttle let the
@@ -742,13 +765,15 @@ function X.Ends(rope, dt)
         local e = s.ends[k]
         local which = e.which
         local K = Rope.EndKey[which]
-        local sign = k == 1 and 1.0 or -1.0   -- toward the other end
+        -- the way this end is pulled (toward the other end, or toward where the rope rests)
+        local px, py, pz
+        if k == 1 then px, py, pz = ax, ay, az else px, py, pz = bx, by, bz end
         local mine = 0.0
         if e.role == 'body' then
             mine = pull
             if mine >= cfg.minPull and Rope.Phys.weMove(e.entity) and strapLets(rope, e, ux, uy, uz) then
-                local dv = mine / e.mass * dt * sign
-                give(rope, e, ux * dv, uy * dv, uz * dv)
+                local dv = mine / e.mass * dt
+                give(rope, e, px * dv, py * dv, pz * dv)
             else
                 mine = 0.0
             end
@@ -757,7 +782,7 @@ function X.Ends(rope, dt)
         end
         local tx, ty, tz = e.jx / dt, e.jy / dt, e.jz / dt
         if mine * mine > tx * tx + ty * ty + tz * tz then
-            tx, ty, tz = ux * mine * sign, uy * mine * sign, uz * mine * sign
+            tx, ty, tz = px * mine, py * mine, pz * mine
         end
         local tension = e.role == 'loose' and 0.0 or math.sqrt(tx * tx + ty * ty + tz * tz)
         rope[K.Tension] = tension
@@ -792,8 +817,8 @@ function X.Ends(rope, dt)
             -- a kick that flings a car (it only ever takes speed out). A hand holds no harder than its grip.
             local most2 = hand and cfg.grip or BACKSTOP_SHARE * ceiling
             j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)
-            if w1 > 0.0 and Rope.Phys.weMove(e1.entity) then give(rope, e1, ux * j * w1, uy * j * w1, uz * j * w1) end
-            if w2 > 0.0 and Rope.Phys.weMove(e2.entity) then give(rope, e2, -ux * j * w2, -uy * j * w2, -uz * j * w2) end
+            if w1 > 0.0 and Rope.Phys.weMove(e1.entity) then give(rope, e1, ax * j * w1, ay * j * w1, az * j * w1) end
+            if w2 > 0.0 and Rope.Phys.weMove(e2.entity) then give(rope, e2, bx * j * w2, by * j * w2, bz * j * w2) end
             rope.debugLimitDv = j * (w1 + w2)
         end
     end

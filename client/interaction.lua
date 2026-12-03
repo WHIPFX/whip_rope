@@ -492,14 +492,24 @@ function Rope.CanHang(ropeId)
     return Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId) ~= nil
 end
 
-function Rope.HangOnRope(ropeId)
-    if not Config.PlayerHang.Enabled then return false end
+--- Hang off the rope: from the node nearest the player (the prompt), or from `atNode` (2 .. its last but one: the
+--- HangOnRope export). true, or false and why.
+function Rope.HangOnRope(ropeId, atNode)
+    if not Config.PlayerHang.Enabled then return false, 'hanging is off' end
     local rope = Rope.System.ropes[ropeId]
-    if not rope or not rope.serverRopeId then return false end
+    if not rope or not rope.serverRopeId then return false, 'no such rope here' end
+    if rope.opts and (rope.opts.locked or rope.opts.noHang) then return false, 'that rope may not be hung from' end
     local why = busyReason()
-    if why then Notify(why, 'error') return false end
-    local _, nodeIndex = Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId)
-    if not nodeIndex then Notify('Stand closer to the rope', 'error') return false end
+    if why then Notify(why, 'error') return false, why end
+    local nodeIndex
+    if atNode then
+        nodeIndex = math.floor(tonumber(atNode) or 0)
+        if nodeIndex < 2 or nodeIndex > #rope.nodes - 1 then return false, 'no such node to hang from' end
+    else
+        local _, nearest = Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId)
+        nodeIndex = nearest
+    end
+    if not nodeIndex then Notify('Stand closer to the rope', 'error') return false, 'too far from the rope' end
 
     local me = Rope.MyServerId()
     Rope.HangingPlayers[me] = { serverRopeId = rope.serverRopeId, nodeIndex = nodeIndex }

@@ -71,6 +71,9 @@
       GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or nil (not tied to one, not
                                     streamed in here yet, or no such rope here): an end moved with SetRopeEnd has
                                     reached this game once it answers the new one
+      GetRopeTension(id), GetRopeState(id), GetRopeNode(id, index)   how hard it pulls, its state, where a node is
+      HangOnRope(id, node?), LetGoOfRope(), GetHangState()   this game's player hangs off it (as the prompt), lets
+                                    go, and how their hang is (a test's or a tool's)
 ]]
 
 local WHICH = { origin = true, tail = true }

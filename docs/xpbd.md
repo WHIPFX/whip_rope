@@ -51,6 +51,10 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    rope's own load; rope.originPullN / tailPullN what a car or prop there is pulled with (0 when nothing is, so the
    rope may rest). A hand at its grip counts up rope.originGripFor / tailGripFor (client/drag.lua drags the player or
    lets go). Past Xpbd.BreakAt, with Xpbd.Breaking on, the rope snaps at the end this game pulls with.
+   **Caught on another rope** (RopeContact.Carry: rope.wrap, client/contact.lua), as classic: how far apart the ends
+   are is measured along the rope's way over the other (each end to where it rests, and between), and each end is
+   pulled toward where it rests, not toward the other end. Measured straight, a rope draped over another between two
+   cars read as slack (the two cars hanging side by side are close together) and they fell through it.
 
 ## Why cars and props are pulled with a force
 

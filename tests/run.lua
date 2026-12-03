@@ -675,6 +675,62 @@ test('carry_together', function()
     check(not through, 'the upper rope rests on the lower one, never through it')
 end)
 
+--- A rope (b) between two cars held up in the air, falling across another (a) stretched between two fixed points
+--- 100 m up: does `a` catch `b`, and the cars hang either side of it? (Ropes taking each other's weight.)
+--- { caught (b on a, both cars above 80 m, HOLD_S after they were let go), heldFor (s from the let-go until b first
+--- left a, or the cars fell below 80 m), z1, z2, apart (m between the cars' heights then), lowestA }
+--- (Held for good in neither engine here: the two cars swing in under the crossing and through each other, which GTA's
+--- cars, colliding, never do; b slips off a soon after. The game's test, whip_test's rope module, watches the rest.)
+local CATCH_HOLD_S = 4.0
+local function catch(engine)
+    H.reset()
+    H.config(engine, { ['RopeContact.Enabled'] = true, ['RopeContact.Carry'] = true })
+    local mid = vec(0, 0, 100)
+    local a = H.rope({ origin = { fixed = mid + vec(-5.1, 0, 0) }, tail = { fixed = mid + vec(5.1, 0, 0) }, count = 41,
+        link = 0.25, start = mid + vec(-5.1, 0, 0) })
+    local c1 = H.addVehicle({ pos = mid + vec(0, -5, 2.5), heading = 0.0, mass = 1400.0, netId = 11, frozen = true })
+    local c2 = H.addVehicle({ pos = mid + vec(0, 5, 2.5), heading = 0.0, mass = 1400.0, netId = 12, frozen = true })
+    local b = H.rope({ origin = { vehicle = c1, offset = vec(0, 0, 0.7) }, tail = { vehicle = c2, offset = vec(0, 0, 0.7) },
+        count = 41, link = 0.25, start = mid + vec(0, -5, 3.2) })
+    -- Held up while both ropes settle, then let go
+    H.run(2.0, 60)
+    local e1, e2 = H.entity(c1), H.entity(c2)
+    e1.frozen, e2.frozen = false, false
+    local t, wasOn, heldFor, at = 0.0, false, nil, nil
+    H.run(CATCH_HOLD_S + 2.0, 60, function()
+        t = t + 1 / 60
+        local on = b.wrap ~= nil
+        if on then wasOn = true end
+        local up = e1.pos.z > 80 and e2.pos.z > 80
+        if not heldFor and ((wasOn and not on) or not up) then heldFor = t end
+        if not at and t >= CATCH_HOLD_S then
+            at = { z1 = e1.pos.z, z2 = e2.pos.z, on = on, up = up }
+        end
+    end)
+    at = at or { z1 = e1.pos.z, z2 = e2.pos.z, on = b.wrap ~= nil, up = false }
+    return {
+        z1 = at.z1, z2 = at.z2, apart = math.abs(at.z1 - at.z2), lowestA = H.lowest(a), a = a, b = b,
+        heldFor = heldFor or t, caught = wasOn and at.on and at.up and (heldFor == nil or heldFor >= CATCH_HOLD_S),
+    }
+end
+
+test('catch_falling_cars', function()
+    -- Seen to work in game with classic (3 Dec): a rope hung between two cars, falling across a rope stretched between
+    -- two points in the air, is caught by it, and the cars hang either side. XPBD pulled along the straight line between
+    -- its ends: the two cars hanging side by side are close together, the rope read as slack, and they fell.
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        local r = catch(engine)
+        print(('  %-7s %s s after the let-go: cars at %s / %s m (rope a 100 m up, its lowest %s), %s m apart; held %s s: %s'):format(
+            engine, fmt(CATCH_HOLD_S), fmt(r.z1), fmt(r.z2), fmt(r.lowestA), fmt(r.apart), fmt(r.heldFor),
+            r.caught and 'caught' or 'FELL'))
+        check(H.finite(r.a) and H.finite(r.b), engine .. ': finite')
+        check(r.caught, engine .. ': the lower rope catches the falling one, and both cars hang off it for ' .. fmt(CATCH_HOLD_S) .. ' s')
+        if r.caught then
+            check(r.apart < 1.5, engine .. ': the two cars, as heavy as each other, hang level (' .. fmt(r.apart) .. ' m apart)')
+        end
+    end
+end)
+
 test('hand_lets_go', function()
     -- Holding a rope tied to a car that drives off: past a moment at the grip, the hold loop lets go
     H.reset()

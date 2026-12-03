@@ -167,6 +167,31 @@ function H.physics(dt)
             e.pos, e.vel = p, v
         end
     end
+    -- Cars in the air bump off each other, as GTA's do (two cars hanging off one rope swing into each other; without
+    -- this they swing through each other, which no car does). Cars on the ground never meet in these tests.
+    local air = {}
+    for _, e in pairs(W.entities) do
+        if e.kind == 'vehicle' and not e.frozen and e.pos.z > e.halfHeight + 0.5 then air[#air + 1] = e end
+    end
+    for i = 1, #air - 1 do
+        for j = i + 1, #air do
+            local a, b = air[i], air[j]
+            local d = b.pos - a.pos
+            local dist = #d
+            local apart = 2.0   -- metres between their middles: about a car's width
+            if dist < apart and dist > 1e-6 then
+                local n = d / dist
+                local push = (apart - dist) * 0.5
+                a.pos, b.pos = a.pos - n * push, b.pos + n * push
+                -- closing speed taken out, shared (equal masses or not: a bump, not a bounce)
+                local closing = dot(a.vel - b.vel, n)
+                if closing > 0 then
+                    a.vel = a.vel - n * (closing * 0.5)
+                    b.vel = b.vel + n * (closing * 0.5)
+                end
+            end
+        end
+    end
 end
 
 -- ============================================================================

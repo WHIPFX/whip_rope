@@ -158,6 +158,56 @@ exports('GetRopeState', function(id)
             node = rope.restMoved.node, of = rope.restMoved.of, x = rope.restMoved.x, y = rope.restMoved.y,
             z = rope.restMoved.z, ground = rope.restMoved.ground, at = rope.restMoved.at,
         } or false,
+        -- Caught on another rope, pulling what it is tied to over it (ropes taking each other's weight)
+        onOtherRope = rope.wrap ~= nil,
+    }
+end)
+
+--- Where a rope's node is on this game ({ x, y, z }: 1 its origin, the last its tail), or false and why.
+---@param id number
+---@param index number
+exports('GetRopeNode', function(id, index)
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    local node = rope.nodes[math.floor(tonumber(index) or 0)]
+    if not node then return false, 'no such node' end
+    local p = node.position
+    return { x = p.x, y = p.y, z = p.z }
+end)
+
+--- Hang this game's player off a rope, as its Hang prompt does (the same checks, here and on the server), from node
+--- `node` (2 .. its last but one), or the node nearest them when left out. For a test or a tool. true, or false and
+--- why. Nobody hangs off a locked rope, nor one made with hang = false.
+exports('HangOnRope', function(id, node)
+    if not Rope.GetRopeByServerId(tonumber(id)) then return false, 'no such rope here' end
+    return Rope.HangOnRope(tonumber(id), node)
+end)
+
+--- This game's player lets go of the rope they hang from. true, or false when they hang from none.
+exports('LetGoOfRope', function()
+    return Rope.DetachPlayerFromRope(true)
+end)
+
+--- This game's player's hang: { hanging = false }, or which rope and node, where that node is, the body on it (a
+--- ped: their own as a ragdoll, else a stand-in), whether the ragdoll's tie is made, and how often the game ended the
+--- ragdoll (rearmed) or broke the tie (retied) and it was made again.
+exports('GetHangState', function()
+    local me = Rope.MyServerId()
+    local h = Rope.HangingPlayers[me]
+    if not h then return { hanging = false } end
+    local rope = Rope.System.ropes[h.serverRopeId]
+    local node = rope and rope.nodes[h.nodeIndex]
+    local c = Rope.Clones[me]
+    local rig = c and c.rig
+    local p = node and node.position
+    return {
+        hanging = true, rope = h.serverRopeId, node = h.nodeIndex,
+        nodePos = p and { x = p.x, y = p.y, z = p.z } or false,
+        ownBody = Rope.HangOwnBody == true,
+        body = c and c.ped or false,
+        tied = rig and rig.tied == true or false,
+        rearmed = rig and rig.rearmed or 0,
+        retied = rig and rig.retied or 0,
     }
 end)
 
