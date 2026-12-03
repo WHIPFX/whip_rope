@@ -51,6 +51,7 @@ local BACKSTOP = 40.0         -- m/s² on a BASE_KG car: the most the backstop p
 local BACKSTOP_SHARE = 1.5    -- the pull and the backstop together: at most this times the rope's ceiling on a thing
 local CLOSING = -0.05         -- m/s: the ends closing faster than this, the rope springs back (classic's)
 local MAX_STRAIN = 3.0        -- the links never take more stretch than this (a rope 4 times its length is gone)
+local PULL_ALONG = 0.5        -- m: an end is pulled toward the node about this far along the rope (the way it leaves)
 local TAUT_AT = 0.98          -- the ends this share of its length apart: taut (its swing across the line is damped)
 local TAUT_SWING = 0.05       -- the share of a taut rope's speed across its line taken out per 1/60 s
 
@@ -479,10 +480,15 @@ local function substep(s, k)
     local grip1, grip2 = e1.grip, e2.grip
 
     -- How stretched it is now, between two held ends: every constraint is as stiff as the pull curve is at this
-    -- stretch (and the reach below takes it as its length)
+    -- stretch (and the reach below takes it as its length). Its own length along its nodes at the last step's end
+    -- (s.path): draped over another rope its ends are close and the straight line between them said it was slack,
+    -- and its links were as soft as a slack rope's (cars hung from one 30 m under a 10 m rope). Straight, before it has one.
     if s.tethered then
-        local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
-        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        local d = s.path
+        if not d then
+            local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
+            d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        end
         s.strain = math.max(0.0, math.min(MAX_STRAIN, d / s.L - 1.0))
         s.EA = stiffnessAt(cfg, math.max(0.0, d - s.L), s.L)
     end
@@ -637,9 +643,16 @@ function X.World(rope, dt)
     s.pending = false
     local nodes = rope.nodes
     local fastest = MAX_NODE_SPEED * MAX_NODE_SPEED
+    -- THE ROPE'S OWN LENGTH, along its nodes (s.path): how far it is really stretched, straight, draped over another
+    -- rope, or bent round a post. Its pull (X.Ends) and its links' stiffness (the substeps) are worked out from it.
+    local path = 0.0
     for i = 1, n do
         if pending then
             vx[i], vy[i], vz[i] = (x[i] - px[i]) / h, (y[i] - py[i]) / h, (z[i] - pz[i]) / h
+        end
+        if i > 1 then
+            local dx, dy, dz = x[i] - x[i - 1], y[i] - y[i - 1], z[i] - z[i - 1]
+            path = path + math.sqrt(dx * dx + dy * dy + dz * dz)
         end
         if x[i] ~= x[i] or y[i] ~= y[i] or z[i] ~= z[i] or vx[i] ~= vx[i] then
             -- Something went wrong (a NaN): laid out afresh between its ends, never left broken
@@ -669,6 +682,7 @@ function X.World(rope, dt)
             node.previousPosition = vector3(x[i] - wx * dt, y[i] - wy * dt, z[i] - wz * dt)
         end
     end
+    s.path = path
     WhipCost.stop('rope: step, solver', cost)
 
     cost = WhipCost.start()
@@ -745,36 +759,29 @@ function X.Ends(rope, dt)
     local nodes = rope.nodes
     local e1, e2 = s.ends[1], s.ends[2]
 
-    -- How long the rope runs between its ends (where they are now), which way each end is pulled (a for the origin,
-    -- b for the tail), and how fast it opens: straight from end to end, or, CAUGHT ON ANOTHER ROPE (rope.wrap, with
-    -- ropes taking each other's weight: client/contact.lua), from each end to where it rests and between, each end
-    -- pulled toward where it rests (as classic). Straight, a rope hung over another between two cars read as slack (the
-    -- cars hang side by side), and they fell. (ux, uy, uz: the straight line, origin to tail, for the two-games strap.)
+    -- How long the rope runs between its ends: ITS OWN LENGTH along its nodes (s.path, X.World), however it lies,
+    -- straight, draped over another rope, or bent round a post. Each end is pulled the way the rope leaves it (a for
+    -- the origin, b for the tail: toward its node about PULL_ALONG along), and it opens as fast as each end moves away
+    -- from that. (Straight from end to end, a rope draped over another between two cars read as slack, the cars hanging
+    -- side by side; measured over where it rested on the other (rope.wrap), it read slack again the moment the cars
+    -- crashed into each other and bounced it off for a frame, and they fell through. ux, uy, uz: the straight line,
+    -- origin to tail, for the two-games strap.)
     local d, ux, uy, uz, rate = 0.0, 0.0, 0.0, 0.0, 0.0
     local ax, ay, az, bx, by, bz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     if s.tethered then
+        local n = s.n
         local dx, dy, dz = e2.tx - e1.tx, e2.ty - e1.ty, e2.tz - e1.tz
         local straight = math.sqrt(dx * dx + dy * dy + dz * dz)
         if straight > 1e-3 then ux, uy, uz = dx / straight, dy / straight, dz / straight end
-        local w = rope.wrap
-        if w then
-            local fx, fy, fz = w.first.x - e1.tx, w.first.y - e1.ty, w.first.z - e1.tz
-            local lx, ly, lz = w.last.x - e2.tx, w.last.y - e2.ty, w.last.z - e2.tz
-            local fa = math.sqrt(fx * fx + fy * fy + fz * fz)
-            local lb = math.sqrt(lx * lx + ly * ly + lz * lz)
-            if fa > 0.01 and lb > 0.01 then
-                d = fa + w.inner + lb
-                ax, ay, az = fx / fa, fy / fa, fz / fa
-                bx, by, bz = lx / lb, ly / lb, lz / lb
-            else
-                w = nil
-            end
-        end
-        if not w and straight > 1e-3 then
-            d = straight
-            ax, ay, az = ux, uy, uz
-            bx, by, bz = -ux, -uy, -uz
-        end
+        d = s.path or straight
+        local k = math.max(2, math.min(n - 1, 1 + math.ceil(PULL_ALONG / s.link)))
+        local p, q = nodes[k].position, nodes[n + 1 - k].position
+        local fx, fy, fz = p.x - e1.tx, p.y - e1.ty, p.z - e1.tz
+        local lx, ly, lz = q.x - e2.tx, q.y - e2.ty, q.z - e2.tz
+        local fa = math.sqrt(fx * fx + fy * fy + fz * fz)
+        local lb = math.sqrt(lx * lx + ly * ly + lz * lz)
+        if fa > 1e-3 then ax, ay, az = fx / fa, fy / fa, fz / fa else ax, ay, az = ux, uy, uz end
+        if lb > 1e-3 then bx, by, bz = lx / lb, ly / lb, lz / lb else bx, by, bz = -ux, -uy, -uz end
         -- (each end moving away from where it is pulled opens it)
         rate = -(e1.vx * ax + e1.vy * ay + e1.vz * az) - (e2.vx * bx + e2.vy * by + e2.vz * bz)
     end
@@ -809,7 +816,10 @@ function X.Ends(rope, dt)
             else
                 mine = 0.0
             end
-        elseif e.role ~= 'loose' then
+        elseif e.role == 'hand' then
+            -- (A hand: the pull it holds against, for its grip. A post: what the solve put through it, below: its own
+            -- length along its nodes is a little past its length hanging under its own weight, and the curve's pull
+            -- there is no load the posts carry.)
             mine = pull
         end
         local tx, ty, tz = e.jx / dt, e.jy / dt, e.jz / dt

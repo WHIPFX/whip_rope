@@ -23,7 +23,11 @@
     Carry on (Rope.StepTogether, from client/main.lua), the ropes near each other are pulled to length a pass at a
     time and held apart after every pass, so neither can drag the other through; where two cross they are held apart
     as one crossing (CROSSINGS, below); and each rope remembers where it rests on another (rope.wrap), so its pull
-    runs along that bent path to what it is tied to (client/physics.lua).
+    runs along that bent path to what it is tied to (client/physics.lua). Where one carries the other they do not slide
+    over each other (rope on rope under a load holds: apart's `stick`), and a crossing whose ropes still hang within
+    HOOK of each other stays one, on its side, however they hang (crossAt): sliding freely, a rope over another between
+    two cars that crashed into each other ran over it like a pulley, the crossing lost its place, was found afresh on
+    the wrong side, and the rope was pushed through (3 Dec).
 
     What to expect: two cars dropped onto a rope held across a hole between two cars drag those two in; onto one tied
     to the hole's walls, they are caught and hang. Under that load (30 kN) the one on top dips up to 12 cm into the
@@ -35,6 +39,9 @@
 local EPS = 1e-9
 local LEVER = 2.0   -- the most a node is moved, as a share of what two links are missing (touch: near a held end)
 local REST = 0.02   -- m past the gap that two ropes still count as resting on each other (Carry: steadies rope.wrap)
+local HOOK = 1.0    -- m: two ropes at a crossing this near each other are still hooked, however they hang (crossAt)
+local CROSS_KEEP = 0.0   -- the share of their slide kept where one rope carries another (none: rope on rope holds)
+local apart         -- (below: touch's push, also a hooked crossing's)
 
 local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
 local function cross(a, b) return vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
@@ -89,7 +96,7 @@ end
 ---
 --- Where two ropes cross (Carry): they touch where they cross seen along `across`, and are apart along it, however
 --- far one has been dragged past the other. Links only beside each other seen that way are not touching.
-local function touch(na, ka, nb, kb, gap, keep, speed, rest, across)
+local function touch(na, ka, nb, kb, gap, keep, speed, rest, across, stick)
     local a0, a1, b0, b1 = na[ka], na[ka + 1], nb[kb], nb[kb + 1]
     local pa0, pa1, pb0, pb1 = a0.position, a1.position, b0.position, b1.position
     local s, t
@@ -103,9 +110,7 @@ local function touch(na, ka, nb, kb, gap, keep, speed, rest, across)
     else
         s, t = nearest(pa0, pa1, pb0, pb1)
     end
-    local pa = pa0 + (pa1 - pa0) * s
-    local pb = pb0 + (pb1 - pb0) * t
-    local d = pb - pa
+    local d = (pb0 + (pb1 - pb0) * t) - (pa0 + (pa1 - pa0) * s)
 
     if not n then
         local qa, qb = wasAt(a0, a1, s), wasAt(b0, b1, t)
@@ -125,6 +130,16 @@ local function touch(na, ka, nb, kb, gap, keep, speed, rest, across)
             n = cl > 1e-6 and c / cl or vector3(0.0, 0.0, 1.0)
         end
     end
+    return apart(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
+end
+
+--- Links `ka` of `na` and `kb` of `nb`, touching `s` and `t` along them, pushed apart to `gap` along `n` (from A toward
+--- B), their speed into each other taken away and some of their slide (`speed`). `stick` (a crossing, one rope carried
+--- by the other): they do not slide over each other where they touch (below). pushed?, resting?, s, t.
+apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
+    local a0, a1, b0, b1 = na[ka], na[ka + 1], nb[kb], nb[kb + 1]
+    local pa0, pa1, pb0, pb1 = a0.position, a1.position, b0.position, b1.position
+    local d = (pb0 + (pb1 - pb0) * t) - (pa0 + (pa1 - pa0) * s)
 
     -- Each node's share: how near it is to the touching point, times how light it is
     local wa0, wa1, wb0, wb1 = (1.0 - s) * give(a0), s * give(a1), (1.0 - t) * give(b0), t * give(b1)
@@ -144,6 +159,24 @@ local function touch(na, ka, nb, kb, gap, keep, speed, rest, across)
     a1.position = pa1 - n * (lambda * wa1)
     b0.position = pb0 + n * (lambda * wb0)
     b1.position = pb1 + n * (lambda * wb1)
+
+    -- STUCK where one carries the other: how far the two touching points have slid over each other since the last pass
+    -- is undone (shared as the push), as rope on rope under a load holds. Sliding freely, a rope over another between
+    -- two cars ran over it like a pulley at 45 m/s once they crashed into each other, the crossing lost its place among
+    -- the links rushing over the top, and the rope went through (offline, 3 Dec).
+    if stick then
+        local qa, qb = wasAt(a0, a1, s), wasAt(b0, b1, t)
+        if qa and qb then
+            local ca = a0.position * (1.0 - s) + a1.position * s
+            local cb = b0.position * (1.0 - t) + b1.position * t
+            local slid = (cb - qb) - (ca - qa)
+            slid = (slid - n * dot(slid, n)) * (ease / W)
+            a0.position = a0.position + slid * wa0
+            a1.position = a1.position + slid * wa1
+            b0.position = b0.position - slid * wb0
+            b1.position = b1.position - slid * wb1
+        end
+    end
     if not speed then return true, true, s, t end
 
     -- Their speed into (and off) each other taken away, and some of their slide along each other: a change J to how
@@ -209,6 +242,9 @@ local GAP, KEEP, RESTING, CARRY = 0.04, 1.0, 0.0, false
 local CROSSINGS, NCROSS, CROSSING_OF = {}, 0, {}
 local KEPT = {}     -- [rope a][rope b] = { side (from a to b), u (along a), v (along b) } at the last step's end
 local WINDOW = 2    -- links either side of where a crossing was that are looked at for where it is now
+
+--- This step's crossings, for a tool or a test that looks at them (read only): CROSSINGS, and how many.
+function Rope.ContactCrossings() return CROSSINGS, NCROSS end
 
 --- Do ropes take each other's weight (Config.RopeContact.Carry, with contact on)?
 function Rope.Carrying()
@@ -473,12 +509,39 @@ local function crossAt(x, gap, keep, speed, rest)
         end
     end
     if not bk then
-        -- No longer crossing there (slid off the end, or apart): found afresh next pass
-        x.u = nil
-        return false
+        -- HOOKED STILL. Not crossing there seen along n, but the two still within HOOK of each other: one slid over the
+        -- other and their arms hang off to one side (in game, 3 Dec: two cars hanging from a rope over another crashed
+        -- into each other, its top jumped 15 cm aside and below the other's line in a frame, the crossing was lost,
+        -- found afresh on the wrong side, and the rope pushed through). Kept: their nearest pair, apart along the way
+        -- from the one to the other while that is still on the crossing's side (wrapping round it), else back along
+        -- the side it had. Found afresh only once they are further apart than that (slid off an end, or apart).
+        local hb, hk, hm, hs, ht = HOOK * HOOK, nil, nil, nil, nil
+        for ka = math.max(ua - WINDOW, 1), math.min(ua + WINDOW, #na - 1) do
+            local pa0, pa1 = na[ka].position, na[ka + 1].position
+            for kb = math.max(ub - WINDOW, 1), math.min(ub + WINDOW, #nb - 1) do
+                local pb0, pb1 = nb[kb].position, nb[kb + 1].position
+                local s, t = nearest(pa0, pa1, pb0, pb1)
+                local d = (pb0 + (pb1 - pb0) * t) - (pa0 + (pa1 - pa0) * s)
+                local d2 = dot(d, d)
+                if d2 < hb then hb, hk, hm, hs, ht = d2, ka, kb, s, t end
+            end
+        end
+        if not hk then
+            x.u = nil
+            return false
+        end
+        local pa = na[hk].position + (na[hk + 1].position - na[hk].position) * hs
+        local pb = nb[hm].position + (nb[hm + 1].position - nb[hm].position) * ht
+        local d = pb - pa
+        local dl = #d
+        local way = n
+        if dl > 1e-5 and dot(d, n) > 0.0 then way = d / dl end
+        x.found, x.ka, x.kb, x.u, x.v = true, hk, hm, hk + hs, hm + ht
+        local pushed, rests = apart(na, hk, nb, hm, hs, ht, way, gap, CROSS_KEEP, speed, rest, true)
+        return pushed, rests, hk, hm, hs, ht
     end
     x.found, x.ka, x.kb = true, bk, bm
-    local pushed, rests, s, t = touch(na, bk, nb, bm, gap, keep, speed, rest, n)
+    local pushed, rests, s, t = touch(na, bk, nb, bm, gap, CROSS_KEEP, speed, rest, n, true)
     if s then x.u, x.v = bk + s, bm + t end
     return pushed, rests, bk, bm, s, t
 end
