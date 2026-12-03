@@ -24,11 +24,12 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    Gravity and the air's damping, then every constraint once, each with its own compliance (1 / stiffness), as stiff
    as the pull curve (below) is at the present stretch:
    - **links**: each link resists stretching with compliance link / EA and squashing only a little (a rope, not a
-     rod). Between two held ends they take the present stretch as their length: they shape the rope;
+     rod). At their own length, so stretched between two held ends they carry the rope's pull and a taut rope lies
+     straight;
    - **bend** (Xpbd.Bend > 0): a pair of links resists folding (a stiff cable, a hose);
-   - **reach**: no node further in a straight line from a held end than the rope between them at the present stretch
-     (with the rope's give past that), nor past its hard stretch. A slack, draped or evenly stretched rope is left
-     alone; a taut one carries a heavy node (a hanging player) to the ends;
+   - **reach** (while someone hangs off it): no node further in a straight line from a held end than the rope between
+     them at the present stretch (with the rope's give past that), nor past its hard stretch: it carries the heavy node
+     to the ends;
    - **damping**: between each pair of neighbouring nodes, Xpbd.Damping of how they move apart per 1/60 s, every way
      (along the link and across it, so an end hanging under a tie point stops swinging).
    A hand's grip is one budget per substep shared by every constraint on it. Every constraint's multiplier on an end
@@ -38,10 +39,12 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
 4. **Ends: the pull.** Between the two ends, from how far apart they are and how fast that changes, classic's model
    with its own settings: **RatedPull** (7500 N) at **Stretch** (15%) of the rope's length, in a straight line up to
    there, then **StiffPull** (36000 N) more for every metre past it; a damper of **PullDamping** (1050) newtons per m/s,
-   a quarter of it while they open; only **Rebound** (0.6) of it while it springs back. Handed to each car or prop this
-   game moves (Rope.Phys.push) once the rope is taut and pulls with **MinPull** (75 N) or more, never more than
-   **MaxAcceleration** (20 m/s²) on the lighter of the two things it pulls (never less than a 1.5 t car's worth) and a
-   vehicle's 60 m/s² or a prop's 20 m/s² of its own, and a hand's **Grip** when a hand holds the other end. Past the
+   a quarter of it while they open; springing back, only **Rebound** (0.6) of its easy stretch's pull and
+   **StiffRebound** (0.15) of what is past it. **One pull for both ends** (a rope pulls each end as hard), within the
+   rope's one ceiling: **MaxAcceleration** (20 m/s²) on the lighter of the two things it pulls (never less than a 1.5 t
+   car's worth), a vehicle's 60 m/s² or a prop's 20 m/s² of its own, and a hand's **Grip** when a hand holds an end.
+   Handed to each car or prop this game moves (Rope.Phys.push) once the rope is taut and pulls with **MinPull** (75 N)
+   or more. Past the
    **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by what each weighs (a still one
    holds), the pull and it together at most half as much again as that ceiling. Between two driven cars on one rope it
    is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N) is the pull and the
@@ -64,7 +67,7 @@ within ceilings, as classic always has. XPBD keeps what it does well: the rope b
 |---|---|
 | ConstraintIterations passes each step, whatever its length | Substeps for every 1/60 s: the same cost a second at any frame rate |
 | ElasticPull / StiffPull / ElasticCurve on the straight-line stretch | Stretch / RatedPull / StiffPull (the same curve by default) |
-| Damping / YankAbsorb / Rebound / MaxDampingBoost / ForceRise / ForceFall | PullDamping (a quarter while opening, at most half the pull again) and Rebound; no smoothing |
+| Damping / YankAbsorb / Rebound / StiffRebound / MaxDampingBoost / ForceRise / ForceFall | PullDamping (a quarter while opening, at most half the pull again), Rebound and StiffRebound; no smoothing |
 | MaxAcceleration / VehicleMaxAcceleration / PropMaxAcceleration ceilings | MaxAcceleration on the lighter thing; 60 and 20 m/s² of a vehicle's and prop's own |
 | the backstop (MaxStretch, BackstopPull) and the hard length (opts.maxStretch) | HardStretch (or opts.maxStretch) and its backstop |
 | the pull back (ReturnRate / ReturnSpeed ...) | the rope's own pull (GTA's brakes hold a stopped car, as they would) |
@@ -94,6 +97,14 @@ a force); its rope never rested (it always read the rope's weight as a pull, and
 second (it wrote every node out every substep). Fixed: the pull model above; PullN only for what is really pulled;
 substeps by time; nodes read and written once a solve.
 
+**Third test, /test rope.** Much better in look and feel; two things left. A taut rope waved up and down like jelly:
+its links took the span as their length, carried no pull, sagged, and sagged anew with every change in the span. And
+a strong car stuck against a braked Benson: each end had its own ceiling, so with the car still the truck's end took
+122 kN while the car felt 30 kN, and the rope's full pull springing back threw the car 6 m back, again and again.
+Fixed: links at their own length (they carry the pull; a taut rope lies straight); one pull for both ends within one
+ceiling; classic's StiffRebound. CPU: the solver was 80-105 µs a frame against classic's 35-50 (the reach constraint
+ran on every rope, the inner loops were calls): reach only while someone hangs, the hot loops written out.
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |
@@ -108,8 +119,9 @@ substeps by time; nodes read and written once a solve.
 | The same truck free, after 8 s: the truck went / the rope at its longest | 10.03 m / 7.59 m | 10.02 m / 7.53 m |
 | Strong car (6 m/s²) and a braked 7 t truck: the truck went / the rope at its longest / the car pulled back at most | 0 m / 8.79 m (46%) / 15 m/s² | 0 m / 8.42 m (40%) / 26 m/s² (first version: 74 m/s², 160 kN) |
 | Two parked cars on a slack rope: pushed / handbrakes / a node's move in the last second | none / on / 2 cm | none / on / 0 cm |
+| Car towing car, taut: the middle below the line at most / how fast it moves up and down | 0.65 m / 0.36 m/s | 0.37 m / 0.11 m/s (third test's version: 0.76 m/s) |
 | A car pulled by hand (grip 3000 N on 1.5 t) | | at most 1.9 m/s² |
-| Cost a second, plain Lua 5.4, rope between posts, at 60 / 300 fps | 31 / 158 ms | 9 / 22 ms (first version 12 / 59) |
+| Cost a second, plain Lua 5.4, rope between posts, at 60 / 300 fps | 34 / 168 ms | 7 / 20 ms (first version 12 / 59) |
 
 What the harness cannot show: how GTA's own physics answers a push. Its cars are simple (mass, rolling friction, a
 handbrake, brakes for a parked truck, a driver holding a speed). /test rope is the check against the real game.

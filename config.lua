@@ -168,9 +168,12 @@ Config.Xpbd = {
     -- classic's (Coupling.Damping on a BaseMass car). Higher: a dead rope that stretches less in a yank.
     PullDamping = 1050.0,
 
-    -- The share of its pull a stretched rope gives back while it springs back (1: all of it, a perfect spring). A car
-    -- held on it settles instead of bouncing back and forth. 0.6: classic's (Coupling.Rebound).
+    -- The share of its pull a stretched rope gives back while it springs back (1: all of it, a perfect spring): Rebound
+    -- of its easy stretch's (up to RatedPull) and StiffRebound of what is past that. A car held on it settles instead of
+    -- bouncing back and forth, and a rope pulled hard never throws the car back with it. 0.6 and 0.15: classic's
+    -- (Coupling.Rebound and StiffRebound).
     Rebound = 0.6,
+    StiffRebound = 0.15,
 
     -- How much it resists bending (0: a floppy rope; 1: a stiff cable or a hose).
     Bend = 0.0,

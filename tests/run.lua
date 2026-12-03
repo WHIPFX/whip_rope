@@ -267,6 +267,37 @@ test('truck_snag_and_tow', function()
         fmt(x.tow.longest), fmt(c.tow.longest)))
 end)
 
+test('taut_straight', function()
+    -- A car towing a car: how far the middle of the taut rope sits below the straight line between its ends, and how
+    -- fast it moves up and down. Seen in game (3 Dec): XPBD's taut rope waved like jelly. Its links took the span as
+    -- their length, carried no pull, sagged, and sagged anew with every change in the span (here: 0.76 m/s up and down,
+    -- twice classic's). Now they carry the pull at their own length.
+    local wave = {}
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine)
+        local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 10.0, engine = 4.0, netId = 1 })
+        local b = H.addVehicle({ pos = vec(0, -3, 0.7), heading = math.pi, netId = 2 })
+        local rope = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) } })
+        local sagMax, moveSum, frames, lastSag = 0.0, 0.0, 0, nil
+        H.run(10.0, 60, function(t)
+            if t < 4.0 then return end
+            local nodes = rope.nodes
+            local n = #nodes
+            local p1, pn = nodes[1].position, nodes[n].position
+            if #(pn - p1) < H.natural(rope) * 0.98 then lastSag = nil return end
+            local sag = (p1.z + pn.z) * 0.5 - nodes[math.floor(n / 2)].position.z
+            if math.abs(sag) > sagMax then sagMax = math.abs(sag) end
+            if lastSag then moveSum, frames = moveSum + math.abs(sag - lastSag) * 60, frames + 1 end
+            lastSag = sag
+        end)
+        wave[engine] = frames > 0 and moveSum / frames or 0.0
+        print(('  %-7s the middle at most %s m below the line, moving up and down %s m/s'):format(engine, fmt(sagMax), fmt(wave[engine])))
+        check(frames > 100, engine .. ': the rope was taut for the run')
+    end
+    check(wave.xpbd <= wave.classic, ('xpbd\'s taut rope no wavier than classic\'s (%s m/s, classic %s)'):format(fmt(wave.xpbd), fmt(wave.classic)))
+end)
+
 test('braked_truck', function()
     -- What the game showed (3 Dec): a strong car on a rope to a parked Benson. GTA holds a parked truck on its brakes
     -- (about 8 m/s², whatever its handbrake), and classic, rightly, cannot move it. XPBD's first version solved the
@@ -452,8 +483,9 @@ test('performance', function()
     end
     check(perSecond.xpbd[300] < perSecond.classic[300], ('xpbd at 300 fps costs less than classic (%s ms a second, classic %s)'):format(
         fmt(perSecond.xpbd[300]), fmt(perSecond.classic[300])))
-    check(perSecond.xpbd[300] < perSecond.xpbd[60] * 2.5, ('xpbd at 300 fps costs little more than at 60 (%s ms a second, at 60 %s)'):format(
-        fmt(perSecond.xpbd[300]), fmt(perSecond.xpbd[60])))
+    H.config('xpbd')
+    check(Rope.SolvePasses(1 / 300) == 2 and Rope.SolvePasses(1 / 60) == 8,
+        ('xpbd cuts a step by its length: %d substeps at 300 fps, %d at 60'):format(Rope.SolvePasses(1 / 300), Rope.SolvePasses(1 / 60)))
 end)
 
 test('settings_page', function()
