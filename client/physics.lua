@@ -350,6 +350,10 @@ local function twistOf(rope)
     return twist
 end
 
+local HANDBRAKE_AGAIN_MS = 500
+local handbrakeOff, handbrakeTidied = {}, 0   -- [car] = when its handbrake was last let off
+local NO_OFFSET = vector3(0.0, 0.0, 0.0)
+
 --- Hand a change in speed (m/s, world axes) to what an end is tied to.
 local function push(rope, which, entity, isVehicle, wx, wy, wz)
     local cpl = Config.Coupling
@@ -361,9 +365,19 @@ local function push(rope, which, entity, isVehicle, wx, wy, wz)
             wz = wz * (cpl.GroundLift or 0.15)
         end
     end
-    -- A towed car nobody drives rolls: its handbrake is let off while the rope pulls it
-    if isVehicle and cpl.FreeRolling ~= false and GetPedInVehicleSeat(entity, -1) == 0 then
-        SetVehicleHandbrake(entity, false)
+    -- A towed car nobody drives rolls: its handbrake is let off while the rope pulls it. Let off again every
+    -- HANDBRAKE_AGAIN_MS at most (in case anything puts it back on), not every frame: two natives a push saved
+    if isVehicle and cpl.FreeRolling ~= false then
+        local now = Rope.Now()
+        local at = handbrakeOff[entity]
+        if not at or now - at >= HANDBRAKE_AGAIN_MS or now < at then
+            if GetPedInVehicleSeat(entity, -1) == 0 then SetVehicleHandbrake(entity, false) end
+            handbrakeOff[entity] = now
+            if now - handbrakeTidied > 10000 then
+                handbrakeTidied = now
+                for e, t in pairs(handbrakeOff) do if now - t > 10000 then handbrakeOff[e] = nil end end
+            end
+        end
     end
     -- A car: at the tie point's X/Y but the origin's height, so it turns toward the rope without tipping. A prop: at
     -- the tie point itself, so one pulled high tips over. The push is converted into the entity's own frame.
@@ -371,7 +385,7 @@ local function push(rope, which, entity, isVehicle, wx, wy, wz)
     local lx = wx * right.x + wy * right.y + wz * right.z
     local ly = wx * fwd.x + wy * fwd.y + wz * fwd.z
     local lz = wx * up.x + wy * up.y + wz * up.z
-    local offset = rope[which .. 'Offset'] or vector3(0.0, 0.0, 0.0)
+    local offset = rope[KEY[which].Offset] or NO_OFFSET
     local twist = isVehicle and twistOf(rope) or 1.0
     if twist < 1.0 then offset = offset * twist end
     ApplyForceToEntity(entity, 1, lx, ly, lz, offset.x, offset.y, isVehicle and 0.0 or offset.z,

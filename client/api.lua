@@ -148,6 +148,10 @@ exports('GetRopeState', function(id)
         originMass = rope.originMass or false,
         tailMass = rope.tailMass or false,
         look = rope.lookStyle or false,
+        -- Why it is not resting (main.lua's look, ten times a second), and what last woke it and how often
+        restWhy = rope.resting and 'resting' or rope.restWhy or false,
+        wokeWhy = rope.wokeWhy or false,
+        wokeCount = rope.wokeCount or 0,
     }
 end)
 

@@ -103,16 +103,20 @@ local function endRef(rope, which)
     return rope[which .. 'Entity']
 end
 
---- May this rope rest, as it is now?
+--- May this rope rest, as it is now? false and why not (kept as rope.restWhy: GetRopeState reads it).
 local function mayRest(rope)
-    if rope.originType == 'held' or rope.tailType == 'held' then return false end
-    if hungFrom(rope) then return false end
-    if (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0 then return false end
-    if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 or rope.wrap then return false end
+    if rope.originType == 'held' or rope.tailType == 'held' then return false, 'an end is held' end
+    if hungFrom(rope) then return false, 'someone hangs off it' end
+    if (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0 then return false, 'it pulls what it is tied to' end
+    if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 then return false, 'it is springing back' end
+    if rope.wrap then return false, 'it lies on another rope' end
     local nodes = rope.nodes
     local n = #nodes
-    if n < 2 then return false end
-    return #(nodes[n].position - nodes[1].position) <= (n - 1) * Rope.LinkLength(rope)
+    if n < 2 then return false, 'too short' end
+    if #(nodes[n].position - nodes[1].position) > (n - 1) * Rope.LinkLength(rope) then
+        return false, 'its ends are further apart than its length'
+    end
+    return true
 end
 
 --- A rope's box, `pad` metres all round, into `out` ({ x0, y0, z0, x1, y1, z1 }).
@@ -151,17 +155,25 @@ end
 --- Each frame a rope steps: free to rest, and no node further than REST_MOVE from where it was REST_AFTER ago (a
 --- snapshot taken when it last moved more, rope.restSnap), it rests.
 local function noteRest(rope, now)
-    if not mayRest(rope) then rope.stillSince = nil return end
+    local may, why = mayRest(rope)
+    if not may then rope.stillSince, rope.restWhy = nil, why return end
     local nodes, snap = rope.nodes, rope.restSnap
     if rope.stillSince and snap and #snap == #nodes then
         local lim2 = REST_MOVE * REST_MOVE
         for i = 1, #nodes do
             local p, q = nodes[i].position, snap[i]
             local dx, dy, dz = p.x - q.x, p.y - q.y, p.z - q.z
-            if dx * dx + dy * dy + dz * dz > lim2 then rope.stillSince = nil break end
+            if dx * dx + dy * dy + dz * dz > lim2 then
+                rope.stillSince = nil
+                -- which node, and how far: the end nodes are its ties (a car settling on its springs), the rest the
+                -- rope itself (sliding, swinging, creeping)
+                rope.restWhy = (i == 1 or i == #nodes) and 'an end moved' or 'the rope moved'
+                break
+            end
         end
     else
         rope.stillSince = nil
+        rope.restWhy = 'just started looking'
     end
     if not rope.stillSince then
         snap = snap or {}
@@ -170,6 +182,7 @@ local function noteRest(rope, now)
         rope.restSnap, rope.stillSince = snap, now
         return
     end
+    rope.restWhy = 'still, waiting'
     if now - rope.stillSince >= REST_AFTER then beginRest(rope) end
 end
 
@@ -217,6 +230,7 @@ local function restCheck(ropes)
                 Rope.WakeRope(rope)
             elseif not still then
                 Rope.WakeRope(rope)
+                rope.wokeWhy, rope.wokeCount = why, (rope.wokeCount or 0) + 1
                 Rope.Util.DebugPrint('rope', rope.serverRopeId, 'wakes:', why)
             end
         end
@@ -297,14 +311,19 @@ CreateThread(function()
                 acc = 0.0
             end
 
+            local xpbd = Rope.Xpbd.On()
             for ropeKey, rope in pairs(ropes) do
                 if rope.simulated ~= false and not rope.resting then
-                    -- The rope's length, once a frame (it reads the speeds the game gives)
+                    -- The rope's length, once a frame (it reads the speeds the game gives). Classic's alone: XPBD holds
+                    -- its length in its own step
+                    local ok, err = true, nil
+                    if not xpbd then
+                        local cost = WhipCost.start()
+                        ok, err = pcall(Rope.ApplyRopeLimit, rope, frameDt)
+                        if not ok then report(ropeKey, 'the length limit', err) end
+                        WhipCost.stop('rope: frame, length limit', cost)
+                    end
                     local cost = WhipCost.start()
-                    local ok, err = pcall(Rope.ApplyRopeLimit, rope, frameDt)
-                    if not ok then report(ropeKey, 'the length limit', err) end
-                    WhipCost.stop('rope: frame, length limit', cost)
-                    cost = WhipCost.start()
                     ok, err = pcall(Rope.UpdateRopeVisuals, rope)
                     if ok then ok, err = pcall(Rope.UpdateHangingVisuals, rope) end
                     if not ok then report(ropeKey, 'drawing it', err) end

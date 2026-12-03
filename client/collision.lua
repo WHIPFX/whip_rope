@@ -656,6 +656,22 @@ local function pushOffCars(nodes, near, dt, r, friction)
     end
 end
 
+-- The anchor nearest `pos` its probes look through (within IGNORE_NEAR), or 0. `anchors`: { { e, at }, ... } or nil.
+local function ignoreNear(anchors, pos)
+    if not anchors then return 0 end
+    local best, bestD = 0, IGNORE_NEAR * IGNORE_NEAR
+    for _, a in ipairs(anchors) do
+        local dx, dy, dz = a.at.x - pos.x, a.at.y - pos.y, a.at.z - pos.z
+        local d = dx * dx + dy * dy + dz * dz
+        if d < bestD then best, bestD = a.e, d end
+    end
+    return best
+end
+
+-- The frictions kept for a step of this length, worked out again only when the length or the setting changes (every
+-- rope steps by the same length in a frame: two powers a rope a step saved)
+local frictionFor = { r = -1, ground = -1, groundKept = 1.0, wallKept = 1.0 }
+
 function Rope.ApplyWorldCollision(rope, dt)
     local cfg = Config.WorldCollision
     -- This step in 1/60 s steps: a node's move this step is its speed × this step's length, so the speeds below
@@ -669,9 +685,14 @@ function Rope.ApplyWorldCollision(rope, dt)
     local vehicles = looksAtCars(rope)
     local flags = Rope.WorldFlags(rope)
     local groundOffset = cfg.GroundOffset or 0.05
-    local groundFriction = kept(cfg.GroundFriction or 0.7, r)
+    local ff = frictionFor
+    local gf = cfg.GroundFriction or 0.7
+    if ff.r ~= r or ff.ground ~= gf then
+        ff.r, ff.ground, ff.groundKept, ff.wallKept = r, gf, kept(gf, r), kept(0.5, r)
+    end
+    local groundFriction = ff.groundKept
     local wallOffset = cfg.WallOffset or 0.06
-    local wallFriction = kept(0.5, r)
+    local wallFriction = ff.wallKept
     -- What this rope's probes look through (rope.probeIgnore = { [entity] = true }): what a body hangs from on it, an
     -- invisible anchor with collision, which the node beside it would take for ground and be lifted onto.
     -- A probe can look through one entity, so each node looks through the anchor nearest it (within IGNORE_NEAR):
@@ -687,17 +708,6 @@ function Rope.ApplyWorldCollision(rope, dt)
             end
         end
     end
-    local function ignoreNear(pos)
-        if not anchors then return 0 end
-        local best, bestD = 0, IGNORE_NEAR * IGNORE_NEAR
-        for _, a in ipairs(anchors) do
-            local dx, dy, dz = a.at.x - pos.x, a.at.y - pos.y, a.at.z - pos.z
-            local d = dx * dx + dy * dy + dz * dz
-            if d < bestD then best, bestD = a.e, d end
-        end
-        return best
-    end
-
     local nodes = rope.nodes
     local nodeCount = #nodes
 
@@ -729,7 +739,7 @@ function Rope.ApplyWorldCollision(rope, dt)
                 local pos = node.position
 
                 -- The ground: the grid's, or a ray (always a ray beside an anchor this rope looks through)
-                local ignore = ignoreNear(pos)
+                local ignore = ignoreNear(anchors, pos)
                 local groundHit, hitZ
                 if grid and ignore == 0 then
                     groundHit, hitZ = gridGround(pos.x, pos.y, pos.z, flags, now)

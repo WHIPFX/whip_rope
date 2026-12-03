@@ -155,7 +155,7 @@ end
 local function hangers(rope)
     local out = nil
     local id = rope.serverRopeId
-    if not id then return nil end
+    if not id or next(Rope.HangingPlayers) == nil then return nil end
     for _, h in pairs(Rope.HangingPlayers) do
         if h.serverRopeId == id and h.nodeIndex then
             out = out or {}
