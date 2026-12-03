@@ -354,8 +354,21 @@ local HANDBRAKE_AGAIN_MS = 500
 local handbrakeOff, handbrakeTidied = {}, 0   -- [car] = when its handbrake was last let off
 local NO_OFFSET = vector3(0.0, 0.0, 0.0)
 
---- Hand a change in speed (m/s, world axes) to what an end is tied to.
-local function push(rope, which, entity, isVehicle, wx, wy, wz)
+-- WHAT A CAR FEELS OF A PUSH. In game (3 Dec, whip_test's Rope logic: a car let go in the air and pushed up each frame by
+-- what gravity takes from it that frame) every impulse ApplyForceToEntity gives a car, in its own axes or the world's,
+-- the up vector ignored or kept, at its centre of mass or not, is felt HALF (49.9% at 460 fps, the same pushed every
+-- frame or 120 times a second); its speed set is felt whole. Classic was tuned in game as its pushes are felt, and is
+-- left so. XPBD's pull is newtons, and hands it `whole`: so much more, so the car feels all of it (a car hanging from a
+-- rope hung 73% stretched under twice the pull its weight needs, and cars caught on a rope fell on through it).
+local IMPULSE_FELT = 0.5
+
+--- Hand a change in speed (m/s, world axes) to what an end is tied to: as an impulse (half of it felt by a car), or,
+--- `whole`, so much more that a car feels all of it.
+local function push(rope, which, entity, isVehicle, wx, wy, wz, whole)
+    if whole and isVehicle then
+        local k = 1.0 / IMPULSE_FELT
+        wx, wy, wz = wx * k, wy * k, wz * k
+    end
     local cpl = Config.Coupling
     -- ALONG THE GROUND for a car on its wheels: only GroundLift of an upward pull is kept, so it never
     -- lifts the wrong wheels — unless the rope is steep (a helicopter above), which lifts it properly
@@ -1029,4 +1042,5 @@ Rope.Phys = {
     isStill = isStill,
     drivenAway = drivenAway,
     push = push,
+    IMPULSE_FELT = IMPULSE_FELT,   -- the share of an impulse a car feels (WHAT A CAR FEELS OF A PUSH)
 }

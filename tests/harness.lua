@@ -281,6 +281,9 @@ N.ApplyForceToEntity = function(e, _, fx, fy, fz, _, _, _, _, isDirRel, _, isFor
         w = vec(fx, fy, fz)
     end
     if not isForceRel then w = w / x.mass end
+    -- As GTA does: a car feels half of any impulse given it this way (measured in game, 3 Dec: whip_test's Rope logic,
+    -- a car pushed up each frame by what gravity takes from it fell at half g, its speed set in full: client/physics.lua)
+    if x.kind == 'vehicle' then w = w * ((Rope.Phys and Rope.Phys.IMPULSE_FELT) or 0.5) end
     x.vel = x.vel + w
     x.pushed = (x.pushed or 0) + #w
 end

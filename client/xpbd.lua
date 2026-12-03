@@ -727,7 +727,8 @@ end
 --- speed topped up.
 local function give(rope, e, dvx, dvy, dvz)
     if e.isVehicle then
-        Rope.Phys.push(rope, e.which, e.entity, true, dvx, dvy, dvz)
+        -- (whole: a car feels half of an impulse, so it is given twice as much: client/physics.lua)
+        Rope.Phys.push(rope, e.which, e.entity, true, dvx, dvy, dvz, true)
     else
         local v = GetEntityVelocity(e.entity)
         SetEntityVelocity(e.entity, v.x + dvx, v.y + dvy, v.z + dvz)

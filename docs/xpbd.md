@@ -49,7 +49,9 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    rope's one ceiling: **MaxAcceleration** (20 m/s²) on the lighter of the two things it pulls (never less than a 1.5 t
    car's worth), a vehicle's 60 m/s² or a prop's 20 m/s² of its own, and a hand's **Grip** when a hand holds an end.
    Handed to each car or prop this game moves (Rope.Phys.push) once the rope is taut and pulls with **MinPull** (75 N)
-   or more. Past the
+   or more, **whole**: a car feels half of any impulse GTA's ApplyForceToEntity gives it (measured in game, whip_test's
+   Rope logic: 49.9% every way of giving it, its speed set in full; Rope.Phys.IMPULSE_FELT), so XPBD gives a car twice
+   its pull. Classic, as on main, gives it once, and its cars feel half (tuned so in game). The harness models it. Past the
    **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by what each weighs (a still one
    holds), the pull and it together at most half as much again as that ceiling. Between two driven cars on one rope it
    is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N) is the pull and the
