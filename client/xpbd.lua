@@ -51,6 +51,8 @@ local BACKSTOP = 40.0         -- m/s² on a BASE_KG car: the most the backstop p
 local BACKSTOP_SHARE = 1.5    -- the pull and the backstop together: at most this times the rope's ceiling on a thing
 local CLOSING = -0.05         -- m/s: the ends closing faster than this, the rope springs back (classic's)
 local MAX_STRAIN = 3.0        -- the links never take more stretch than this (a rope 4 times its length is gone)
+local TAUT_AT = 0.98          -- the ends this share of its length apart: taut (its swing across the line is damped)
+local TAUT_SWING = 0.05       -- the share of a taut rope's speed across its line taken out per 1/60 s
 
 local function num(v, d)
     v = tonumber(v)
@@ -448,14 +450,16 @@ local function substep(s, k)
 
     -- THE LINKS, at their own length: stretched between two held ends they carry the rope's pull, so a taut rope lies
     -- straight. (Given the stretch as their length, they carried nothing, sagged, and every change in the span made
-    -- them sag anew: a taut rope waved like jelly.) Alternately from each end, so neither end is favoured. The end
-    -- links count what they pull on their end and share a hand's grip; the rest are written out here, for speed.
+    -- them sag anew: a taut rope waved like jelly.) From both ends inward, a link from each in turn, so neither end is
+    -- favoured in any one pass. (Alternating the way from pass to pass favoured one end each frame at one substep a
+    -- frame, and the rope's error leapt from end to end: it flickered.) The end links count what they pull on their
+    -- end and share a hand's grip; the rest are written out here, for speed.
     local link = s.link
     local alpha = link / s.EA
     local ah = alpha / (h * h)
-    local from, to, step = 1, n - 1, 1
-    if k % 2 == 0 then from, to, step = n - 1, 1, -1 end
-    for i = from, to, step do
+    local links = n - 1
+    for t = 0, links - 1 do
+        local i = (t % 2 == 0) and (1 + t // 2) or (links - t // 2)
         if i == 1 or i == n - 1 then
             local budget = (i == 1 and grip1) or (i == n - 1 and grip2) or nil
             local dl, ux, uy, uz = distance(s, i, i + 1, link, alpha, SQUASH, budget)
@@ -581,6 +585,31 @@ function X.World(rope, dt)
         WhipCost.stop('rope: step, solver', cost)
         return
     end
+
+    -- A TAUT ROPE'S SWING ACROSS ITS LINE (a skipping rope's wave): TAUT_SWING of each node's speed across the line
+    -- between the ends, against the line's own speed there, per 1/60 s. Neighbours move almost together in that wave,
+    -- so the damping between them hardly touched it: a rope made taut, or held taut by a car shaking at the end of it,
+    -- waved up and down for seconds. Only while taut: a slack rope swings, and a rope dragged along is left alone.
+    local e1, e2 = s.ends[1], s.ends[2]
+    if s.tethered then
+        local dx, dy, dz = x[n] - x[1], y[n] - y[1], z[n] - z[1]
+        local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+        if d > 1e-3 and d >= s.L * TAUT_AT then
+            local ux, uy, uz = dx / d, dy / d, dz / d
+            local cut = 1.0 - (1.0 - TAUT_SWING) ^ (dt / REF_DT)
+            local ax, ay, az = e1.vx, e1.vy, e1.vz
+            local bx, by, bz = e2.vx - ax, e2.vy - ay, e2.vz - az
+            for i = 2, n - 1 do
+                local f = (i - 1) / (n - 1)
+                local rx, ry, rz = vx[i] - (ax + bx * f), vy[i] - (ay + by * f), vz[i] - (az + bz * f)
+                local along = rx * ux + ry * uy + rz * uz
+                vx[i] = vx[i] - (rx - ux * along) * cut
+                vy[i] = vy[i] - (ry - uy * along) * cut
+                vz[i] = vz[i] - (rz - uz * along) * cut
+            end
+        end
+    end
+
     local nodes = rope.nodes
     for i = 1, n do
         local node = nodes[i]

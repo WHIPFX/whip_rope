@@ -112,6 +112,12 @@ ray each frame looked along the same 15 cm again and again); XPBD fills one sett
 step, and rounds its substeps to the nearest (a 2.8 ms frame takes one). Classic behaves exactly as before (its trace
 matches main's to the last digit).
 
+**Fifth test.** CPU down 12-14% in both engines (XPBD 252 us a frame against classic's 273). Two runs flagged a busy
+rope: one made taut between two parked cars, and one held at 105% by a strong car. A taut rope's swing across its line
+(a skipping rope's wave) was hardly damped: neighbours move almost together in it. And at one substep a frame the link
+pass always ran from the origin. Fixed: a taut rope's swing across its line is damped (TAUT_SWING, against the line's own
+speed, so a rope dragged along is left alone), and every pass runs from both ends inward.
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |

@@ -298,6 +298,48 @@ test('taut_straight', function()
     check(wave.xpbd <= wave.classic, ('xpbd\'s taut rope no wavier than classic\'s (%s m/s, classic %s)'):format(fmt(wave.xpbd), fmt(wave.classic)))
 end)
 
+test('taut_settles', function()
+    -- A rope pulled taut between two posts, at the game's frame rates (seen in game, 3 Dec: a rope made taut between two
+    -- parked cars, and one held far past its length by a strong car, kept waving; at one substep a frame the passes all
+    -- ran from one end, and alternating them made the rope flicker). Its nodes once settled, and how fast the bounce
+    -- of being pulled taut dies, against classic's.
+    local function bounce(engine, stretch, fps)
+        H.reset()
+        H.config(engine)
+        local rope = H.rope({ origin = { fixed = vec(0, 0, 1) }, tail = { fixed = vec(0, 0, 1) } })
+        local L = H.natural(rope)
+        local lo, hi, sum, n, last = 9, -9, 0.0, 0, nil
+        H.run(6.0, fps, function(t)
+            rope.tailPosition = vec(math.min(1.0, t) * L * (1 + stretch), 0, 1)
+            if t > 3.0 and t <= 5.0 then
+                local z = rope.nodes[math.floor(#rope.nodes / 2)].position.z
+                if z < lo then lo = z end
+                if z > hi then hi = z end
+            end
+            if t > 5.0 then
+                if last then
+                    for i = 2, #rope.nodes - 1 do sum, n = sum + #(rope.nodes[i].position - last[i]) * fps, n + 1 end
+                end
+                last = last or {}
+                for i = 1, #rope.nodes do last[i] = rope.nodes[i].position end
+            end
+        end)
+        return hi - lo, n > 0 and sum / n or 0.0
+    end
+    for _, stretch in ipairs({ 0.15, 1.05 }) do
+        local cSwing = bounce('classic', stretch, 60)
+        for _, fps in ipairs({ 60, 290, 384 }) do
+            local swing, still = bounce('xpbd', stretch, fps)
+            print(('  %3.0f%% at %3d fps: the middle swings %s m (3-5 s; classic %s), nodes %s m/s after 5 s'):format(
+                stretch * 100, fps, ('%.3f'):format(swing), ('%.3f'):format(cSwing), ('%.3f'):format(still)))
+            check(still < 0.1, ('xpbd at %d%%, %d fps: the rope lies still once settled (%s m/s)'):format(stretch * 100, fps,
+                ('%.3f'):format(still)))
+            check(swing <= cSwing + 0.01, ('xpbd at %d%%, %d fps: its bounce dies as fast as classic\'s (%s m, classic %s)'):format(
+                stretch * 100, fps, ('%.3f'):format(swing), ('%.3f'):format(cSwing)))
+        end
+    end
+end)
+
 test('braked_truck', function()
     -- What the game showed (3 Dec): a strong car on a rope to a parked Benson. GTA holds a parked truck on its brakes
     -- (about 8 m/s², whatever its handbrake), and classic, rightly, cannot move it. XPBD's first version solved the
