@@ -107,26 +107,27 @@ end
 local function mayRest(rope)
     if rope.originType == 'held' or rope.tailType == 'held' then return false, 'an end is held' end
     if hungFrom(rope) then return false, 'someone hangs off it' end
-    if (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0 then
+    if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 then return false, 'it is springing back' end
+    if rope.wrap then return false, 'it lies on another rope' end
+    local nodes = rope.nodes
+    local n = #nodes
+    if n < 2 then return false, 'too short' end
+    local pulling = (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0
+    local taut = #(nodes[n].position - nodes[1].position) > (n - 1) * Rope.LinkLength(rope)
+    if pulling or taut then
         -- A pull that moves nothing (XPBD): a rope taut between two parked cars pulls on their brakes every frame and
-        -- nothing ever changes. It may rest once it and its ends are still (below), unless someone drives either end
-        -- (a car held at full throttle would be let go each time it rested). Resting, it pulls nothing; an end that
-        -- moves wakes it (stillResting), and it pulls again.
-        if not Rope.Xpbd.On() then return false, 'it pulls what it is tied to' end
+        -- nothing ever changes. It may rest once it and its ends are still (noteRest), unless someone drives either
+        -- end (a car held at full throttle would be let go each time it rested). Resting, it pulls nothing; an end
+        -- that moves wakes it (stillResting), and it pulls again.
+        if not Rope.Xpbd.On() then
+            return false, pulling and 'it pulls what it is tied to' or 'its ends are further apart than its length'
+        end
         for _, which in ipairs(ENDS) do
             local entity = rope[which .. 'Type'] == 'vehicle' and rope[which .. 'Entity']
             if entity and DoesEntityExist(entity) and GetPedInVehicleSeat(entity, -1) ~= 0 then
                 return false, 'it pulls a car someone drives'
             end
         end
-    end
-    if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 then return false, 'it is springing back' end
-    if rope.wrap then return false, 'it lies on another rope' end
-    local nodes = rope.nodes
-    local n = #nodes
-    if n < 2 then return false, 'too short' end
-    if #(nodes[n].position - nodes[1].position) > (n - 1) * Rope.LinkLength(rope) then
-        return false, 'its ends are further apart than its length'
     end
     return true
 end
@@ -178,8 +179,13 @@ local function noteRest(rope, now)
             if dx * dx + dy * dy + dz * dz > lim2 then
                 rope.stillSince = nil
                 -- which node, and how far: the end nodes are its ties (a car settling on its springs), the rest the
-                -- rope itself (sliding, swinging, creeping)
+                -- rope itself (sliding, swinging, creeping). The node and its move kept (rope.restMoved) for whoever
+                -- asks (GetRopeState): which way a rope that never rests keeps moving
                 rope.restWhy = (i == 1 or i == #nodes) and 'an end moved' or 'the rope moved'
+                local m = rope.restMoved or {}
+                m.node, m.of, m.x, m.y, m.z, m.at = i, #nodes, dx, dy, dz, now
+                m.ground = nodes[i].ground and nodes[i].ground.hit and (p.z - nodes[i].ground.z) or false
+                rope.restMoved = m
                 break
             end
         end

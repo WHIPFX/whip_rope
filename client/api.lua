@@ -152,6 +152,12 @@ exports('GetRopeState', function(id)
         restWhy = rope.resting and 'resting' or rope.restWhy or false,
         wokeWhy = rope.wokeWhy or false,
         wokeCount = rope.wokeCount or 0,
+        -- The last node that kept it from resting by moving: which, of how many, its move (m) since it was last still,
+        -- its height over the ground it last found (false: none), and when (GetGameTimer)
+        restMoved = rope.restMoved and {
+            node = rope.restMoved.node, of = rope.restMoved.of, x = rope.restMoved.x, y = rope.restMoved.y,
+            z = rope.restMoved.z, ground = rope.restMoved.ground, at = rope.restMoved.at,
+        } or false,
     }
 end)
 
