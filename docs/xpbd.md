@@ -133,6 +133,11 @@ names are made once (Rope.EndKey), not with `which .. 'Type'` on every look; XPB
 rest check looks ten times a second, not every frame. A car towing a car at 360 fps: rays 14.5 a step to 6.5, game calls
 53 to 37 (XPBD) and 58 to 42 (classic).
 
+**Resting** (why no rope rested in game: whip_rope now says, GetRopeState restWhy / wokeWhy). A rope laid out slides
+into place along the ground for about 10 s, then lies still: the test watched it only in those first seconds. A rope
+taut between parked cars was never allowed to rest (it pulls); under XPBD it now may, once it and its ends are still
+and nobody drives either end: resting, it pulls nothing, and an end that moves wakes it.
+
 ## Measured (tests/run.lua, 24 nodes, 6 m, defaults)
 
 | | Classic | XPBD |

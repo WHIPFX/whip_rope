@@ -107,7 +107,19 @@ end
 local function mayRest(rope)
     if rope.originType == 'held' or rope.tailType == 'held' then return false, 'an end is held' end
     if hungFrom(rope) then return false, 'someone hangs off it' end
-    if (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0 then return false, 'it pulls what it is tied to' end
+    if (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0 then
+        -- A pull that moves nothing (XPBD): a rope taut between two parked cars pulls on their brakes every frame and
+        -- nothing ever changes. It may rest once it and its ends are still (below), unless someone drives either end
+        -- (a car held at full throttle would be let go each time it rested). Resting, it pulls nothing; an end that
+        -- moves wakes it (stillResting), and it pulls again.
+        if not Rope.Xpbd.On() then return false, 'it pulls what it is tied to' end
+        for _, which in ipairs(ENDS) do
+            local entity = rope[which .. 'Type'] == 'vehicle' and rope[which .. 'Entity']
+            if entity and DoesEntityExist(entity) and GetPedInVehicleSeat(entity, -1) ~= 0 then
+                return false, 'it pulls a car someone drives'
+            end
+        end
+    end
     if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 then return false, 'it is springing back' end
     if rope.wrap then return false, 'it lies on another rope' end
     local nodes = rope.nodes
