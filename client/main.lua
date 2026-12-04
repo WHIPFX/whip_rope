@@ -319,10 +319,23 @@ CreateThread(function()
                         -- Ropes taking each other's weight: stepped together, held apart between passes (client/contact.lua)
                         Rope.StepTogether(ropes, dt, report)
                     else
-                        for ropeKey, rope in pairs(ropes) do
-                            if rope.simulated ~= false and not rope.resting then
-                                local ok, err = pcall(Rope.UpdateRopePhysics, rope, dt)
-                                if not ok then report(ropeKey, 'the physics', err) end
+                        if Rope.Xpbd.On() then
+                            -- XPBD: every rope's step, then all their ends together (ropes on the same car settled
+                            -- with each other: client/xpbd.lua X.EndsAll)
+                            for ropeKey, rope in pairs(ropes) do
+                                if rope.simulated ~= false and not rope.resting then
+                                    local ok, err = pcall(Rope.UpdateRopeBody, rope, dt)
+                                    if not ok then report(ropeKey, 'the physics', err) end
+                                end
+                            end
+                            local ok, err = pcall(Rope.Xpbd.EndsAll, ropes, dt)
+                            if not ok then report('ends', 'the ropes\' ends', err) end
+                        else
+                            for ropeKey, rope in pairs(ropes) do
+                                if rope.simulated ~= false and not rope.resting then
+                                    local ok, err = pcall(Rope.UpdateRopePhysics, rope, dt)
+                                    if not ok then report(ropeKey, 'the physics', err) end
+                                end
                             end
                         end
                         -- Ropes against each other, once every rope has taken this step (client/contact.lua)

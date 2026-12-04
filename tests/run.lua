@@ -822,6 +822,232 @@ test('tank_held_by_ground', function()
     end
 end)
 
+-- ============================================================================
+-- FOUND BY THE SWEEP (5 Dec: scenarios run offline looking for what breaks). XPBD checked, classic printed.
+-- ============================================================================
+
+-- A rope's way along its nodes, as a share past its length
+local function stretchOf(r) return H.length(r) / H.natural(r) - 1 end
+
+test('ropes_share_a_car', function()
+    -- Several ropes from a tank to a car tied to the ground: each rope counted the whole of the rope to the ground
+    -- holding the car back, and with three or more the car tore free (the ground rope 62% to 320%), and their hard stops
+    -- added up on the car (290 m/s²). The ropes on one car are settled together now.
+    for _, n in ipairs({ 3, 5 }) do
+        for _, engine in ipairs({ 'classic', 'xpbd' }) do
+            H.reset()
+            H.config(engine, { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = false })
+            local tank = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 6.0, engine = 4.0, mass = 60000.0, netId = 1 })
+            local car = H.addVehicle({ pos = vec(0, 0, 0.7), mass = 1500.0, netId = 2 })
+            for i = 1, n do
+                local x = (i - (n + 1) / 2) * 0.1
+                H.rope({ origin = { vehicle = tank, offset = vec(x, -5.0, 0) }, tail = { vehicle = car, offset = vec(x, 2.2, 0) },
+                    count = 16, link = 0.4 })
+            end
+            local ground = H.rope({ origin = { vehicle = car, offset = vec(0, -2.2, 0) }, tail = { fixed = vec(0, -6.2, 0.3) },
+                count = 16, link = 0.4 })
+            local pv, kick, longest, t = H.entity(car).vel, 0.0, 0.0, 0.0
+            H.run(15.0, 60, function()
+                t = t + 1 / 60
+                local v = H.entity(car).vel
+                kick = math.max(kick, #(v - pv) * 60)
+                pv = v
+                if t > 10 then longest = math.max(longest, stretchOf(ground)) end
+            end)
+            print(('  %-7s %d ropes from the tank: the rope to the ground %s%% at most (10-15 s), the car kicked %s m/s² at most'):format(
+                engine, n, fmt(longest * 100), fmt(kick)))
+            if engine == 'xpbd' then
+                check(longest < 0.5, ('xpbd, %d ropes: the rope to the ground holds (%s%%)'):format(n, fmt(longest * 100)))
+                check(kick < 70.0, ('xpbd, %d ropes: no kick on the car (%s m/s²)'):format(n, fmt(kick)))
+            end
+        end
+    end
+end)
+
+test('car_between_posts', function()
+    -- A car tied to two posts on either side, both ropes stretched past their hard stop: it buzzed, then crept to and fro
+    -- (each rope read the other's pull of the step before). It sits still.
+    for _, sides in ipairs({ { 11.8, 11.8 }, { 12.5, 10.5 } }) do
+        for _, engine in ipairs({ 'classic', 'xpbd' }) do
+            H.reset()
+            H.config(engine, { ['Drag.Enabled'] = false })
+            local car = H.addVehicle({ pos = vec(0, 0, 0.7), mass = 1500.0, netId = 1 })
+            H.rope({ origin = { fixed = vec(0, sides[1], 0.7) }, tail = { vehicle = car, offset = vec(0, 2.2, 0) }, count = 16, link = 0.4 })
+            H.rope({ origin = { fixed = vec(0, -sides[2], 0.7) }, tail = { vehicle = car, offset = vec(0, -2.2, 0) }, count = 16, link = 0.4 })
+            local fastest, t = 0.0, 0.0
+            H.run(8.0, 60, function()
+                t = t + 1 / 60
+                if t > 3 then fastest = math.max(fastest, #H.entity(car).vel) end
+            end)
+            print(('  %-7s posts %s / %s m: the car at most %s m/s after 3 s'):format(engine, fmt(sides[1]), fmt(sides[2]), fmt(fastest)))
+            if engine == 'xpbd' then check(fastest < 0.02, 'xpbd: the car between two posts sits still (' .. fmt(fastest) .. ' m/s)') end
+        end
+    end
+end)
+
+test('breaking_counts_the_hard_stop', function()
+    -- A tank driven off a post on a rope that breaks (at 120 kN): its hard stop held the tank, its pull alone read 50 kN,
+    -- and it never snapped. What goes through the hard stop counts.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false, ['Xpbd.Breaking'] = true, ['Xpbd.BreakAt'] = 120000.0 })
+    local tank = H.addVehicle({ pos = vec(0, 9, 0.7), driver = true, targetSpeed = 15, engine = 4.0, mass = 60000, netId = 1 })
+    local rope = H.rope({ origin = { fixed = vec(0, 0, 0.5) }, tail = { vehicle = tank, offset = vec(0, -5.0, 0) }, count = 16, link = 0.4 })
+    H.run(10.0, 60)
+    print(('  the tank\'s end now %s'):format(tostring(rope.tailType)))
+    check(rope.tailType == 'free', 'a tank driven off a post snaps a rope that breaks')
+    -- and a car (its pull and hard stop well under it) does not
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false, ['Xpbd.Breaking'] = true, ['Xpbd.BreakAt'] = 120000.0 })
+    local car = H.addVehicle({ pos = vec(0, 5, 0.7), driver = true, targetSpeed = 15, engine = 5.0, netId = 2 })
+    local rope2 = H.rope({ origin = { fixed = vec(0, 0, 0.5) }, tail = { vehicle = car, offset = vec(0, -2.2, 0) }, count = 16, link = 0.4 })
+    H.run(10.0, 60)
+    check(rope2.tailType == 'vehicle', 'a car driven off a post does not snap it')
+end)
+
+test('hand_far_lets_go', function()
+    -- A hand holding a rope to a parked car jumps 30 m (a teleport, a fall): it never let go, the rope closing as the
+    -- car crept toward it, and towed the car on a rope over 400% long. Past the hard stretch a hand lets go.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false })
+    H.world.handPos = vec(0, 0, 1.2)
+    local car = H.addVehicle({ pos = vec(0, 5, 0.7), netId = 1 })
+    local rope = H.rope({ origin = { hand = true }, tail = { vehicle = car, offset = vec(0, -2.2, 0) }, count = 16, link = 0.4 })
+    local f, goneAt = 0, nil
+    H.run(6.0, 60, function()
+        f = f + 1
+        if f % 12 == 0 then Rope.CheckHeldEnds() end
+        if f == 180 then H.world.handPos = vec(0, -30, 1.2) end
+        if not goneAt and rope.originType == 'free' then goneAt = f end
+    end)
+    print(('  let go %s'):format(goneAt and ('%.2f s after the jump'):format((goneAt - 180) / 60) or 'never'))
+    check(goneAt ~= nil and goneAt - 180 < 120, 'xpbd: a hand 30 m away lets go within 2 s')
+end)
+
+test('let_go_springs_back', function()
+    -- Let go at its grip behind a car driving off, the rope's end leapt 2.8 m in one frame. It springs back at no more
+    -- than MAX_NODE_SPEED past the car's speed.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false })
+    H.world.handPos = vec(0, 0, 1.2)
+    local car = H.addVehicle({ pos = vec(0, 5, 0.7), driver = true, targetSpeed = 10, engine = 5.0, netId = 1 })
+    local rope = H.rope({ origin = { hand = true }, tail = { vehicle = car, offset = vec(0, -2.2, 0) }, count = 16, link = 0.4 })
+    local f, last, most = 0, nil, 0.0
+    H.run(4.0, 60, function()
+        f = f + 1
+        if f % 12 == 0 then Rope.CheckHeldEnds() end
+        local p = rope.nodes[1].position
+        if rope.originType == 'free' and last then most = math.max(most, #(p - last)) end
+        last = p
+    end)
+    print(('  let go: %s; its end moved %s m in a frame at most'):format(tostring(rope.originType), fmt(most)))
+    check(rope.originType == 'free', 'xpbd: the hand let go')
+    check(most < 1.0, 'xpbd: its end springs back, no leap (' .. fmt(most) .. ' m in a frame)')
+end)
+
+test('fast_helicopter', function()
+    -- A car under a helicopter at 55 m/s: every node was held to 40 m/s, the rope trailed behind, pulled the car back and
+    -- down, and read 90% long. No node goes 40 m/s faster than the rope's ends now.
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine, { ['Drag.Enabled'] = false })
+        local heli = H.addVehicle({ pos = vec(0, 0, 7.6), mass = 5000, frozen = true, netId = 1 })
+        local car = H.addVehicle({ pos = vec(0, 0, 0.7), netId = 2 })
+        local rope = H.rope({ origin = { vehicle = heli, offset = vec(0, 0, -1.0) }, tail = { vehicle = car, offset = vec(0, 0, 0.7) },
+            count = 16, link = 0.4 })
+        local vx, t, longest = 0.0, 0.0, 0.0
+        H.run(14.0, 60, function()
+            t = t + 1 / 60
+            local e = H.entity(heli)
+            local vz = (t > 2 and t < 6) and 3.0 or 0.0
+            if t > 6 then vx = math.min(55.0, vx + 10.0 / 60) end
+            e.pos, e.vel = e.pos + vec(vx / 60, 0, vz / 60), vec(vx, 0, vz)
+            if t > 12 then longest = math.max(longest, stretchOf(rope)) end
+        end)
+        print(('  %-7s at 55 m/s the rope %s%% long at most (12-14 s); the car %s m behind'):format(engine, fmt(longest * 100),
+            fmt(H.entity(heli).pos.x - H.entity(car).pos.x)))
+        if engine == 'xpbd' then check(longest < 0.45, 'xpbd: the rope keeps up at 55 m/s (' .. fmt(longest * 100) .. '%)') end
+    end
+end)
+
+test('tow_at_15_fps', function()
+    -- At 15 fps (four steps a frame) the rope's ends read four times their speed in the first step and none in the
+    -- rest; its nodes were let run with the first, and the towed car was flung to 25 m/s. Towed as at 60 fps now.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false })
+    local a = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 15, engine = 6.0, netId = 1 })
+    local b = H.addVehicle({ pos = vec(0, 0, 0.7), netId = 2 })
+    H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) }, count = 16, link = 0.4 })
+    local fastest = 0.0
+    H.run(12.0, 15, function() fastest = math.max(fastest, #H.entity(a).vel, #H.entity(b).vel) end)
+    print(('  tower %s m/s, towed %s m/s, fastest %s m/s'):format(fmt(#H.entity(a).vel), fmt(#H.entity(b).vel), fmt(fastest)))
+    check(fastest < 17.5, 'xpbd: nothing flung at 15 fps (' .. fmt(fastest) .. ' m/s)')
+    check(#H.entity(b).vel > 0.9 * #H.entity(a).vel, 'xpbd: the towed car keeps up at 15 fps')
+end)
+
+test('rope_dragged_over_lying_ropes', function()
+    -- Ropes taking each other's weight: a car dragging a rope across eight ropes lying tied on the ground caught them
+    -- all and stretched them double (their crossings held, and their slide taken away however lightly they pressed).
+    -- Only a rope draped over another holds there now, and the slide is taken away by friction.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = true, ['RopeContact.Carry'] = true })
+    local lying = {}
+    for i = 1, 8 do
+        local y = -2 - i * 1.2
+        lying[i] = H.rope({ origin = { fixed = vec(-3, y, 0.05) }, tail = { fixed = vec(3, y, 0.05) }, count = 16, link = 0.4,
+            layout = function(k, count) return vec(-3 + 6 * (k - 1) / (count - 1), y, 0.05) end })
+    end
+    local car = H.addVehicle({ pos = vec(0, 4, 0.7), heading = math.pi, driver = true, targetSpeed = 5, engine = 4.0, netId = 1 })
+    H.rope({ origin = { vehicle = car, offset = vec(0, -2.2, 0) }, count = 16, link = 0.4,
+        layout = function(k, count) return vec(0, 6.2 + 6 * (k - 1) / (count - 1), 0.05) end })
+    local longest = 0.0
+    H.run(12.0, 60, function()
+        for _, r in ipairs(lying) do longest = math.max(longest, stretchOf(r)) end
+    end)
+    print(('  the ropes lying there stretched %s%% at most'):format(fmt(longest * 100)))
+    check(longest < 0.1, 'xpbd: a rope dragged over ropes lying on the ground slides over them (' .. fmt(longest * 100) .. '%)')
+end)
+
+test('bundled_ropes', function()
+    -- Twenty ropes from a tank to a car, side by side: every link of each against every link of the others near it, every
+    -- step, 56 ms a frame offline. Ropes tied to the same two things are not held against each other.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = true })
+    local tank = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 6, engine = 4.0, mass = 60000, netId = 1 })
+    local car = H.addVehicle({ pos = vec(0, 0, 0.7), netId = 2 })
+    for i = 1, 20 do
+        local x = (i - 10.5) * 0.08
+        H.rope({ origin = { vehicle = tank, offset = vec(x, -5.0, 0) }, tail = { vehicle = car, offset = vec(x, 2.2, 0) }, count = 16, link = 0.4 })
+    end
+    local find, near = Rope.TouchFind, 0
+    Rope.TouchFind = function(...)
+        local list = find(...)
+        near = math.max(near, #list)
+        return list
+    end
+    local ok, err = pcall(H.run, 3.0, 60)
+    Rope.TouchFind = find
+    check(ok, 'twenty ropes step (' .. tostring(err) .. ')')
+    print(('  ropes looked at against each other: %d'):format(near))
+    check(near == 0, 'ropes tied to the same two things are not looked at against each other')
+end)
+
+test('folded_rope_on_the_ground', function()
+    -- A slack rope folded up on the ground behind a car pulling away at 240 fps: a node between two probed ones, its
+    -- neighbours held up off the ground out of their probes' reach, sank 25 cm into it and leapt out, again and again.
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        H.reset()
+        H.config(engine, { ['Drag.Enabled'] = false })
+        local a = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 15, engine = 6.0, netId = 1 })
+        local b = H.addVehicle({ pos = vec(0, 0, 0.7), netId = 2 })
+        local rope = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) },
+            count = 16, link = 0.4 })
+        local lowest = math.huge
+        H.run(4.0, 240, function() lowest = math.min(lowest, H.lowest(rope)) end)
+        print(('  %-7s its lowest node %s m (the ground at 0)'):format(engine, fmt(lowest)))
+        if engine == 'xpbd' then check(lowest > -0.05, 'xpbd: no node sinks into the ground (' .. fmt(lowest) .. ' m)') end
+    end
+end)
+
 test('hand_lets_go', function()
     -- Holding a rope tied to a car that drives off: past a moment at the grip, the hold loop lets go
     H.reset()

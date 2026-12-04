@@ -1030,6 +1030,14 @@ function Rope.UpdateRopePhysics(rope, deltaTime)
     Rope.StepEnds(rope, deltaTime)
 end
 
+--- A rope's step but its ends (XPBD: the game's loop steps every rope so, then their ends together, Rope.Xpbd.EndsAll,
+--- so ropes on the same car are settled with each other).
+function Rope.UpdateRopeBody(rope, deltaTime)
+    Rope.StepBegin(rope, deltaTime)
+    Rope.StepSolve(rope, 1, Rope.SolvePasses(deltaTime))
+    Rope.StepWorld(rope, deltaTime)
+end
+
 -- What client/xpbd.lua shares with classic: where the ends are, what moves what, the two-games line, and handing a
 -- change in speed to GTA. (Classic's own, unchanged.)
 Rope.Phys = {

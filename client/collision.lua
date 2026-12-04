@@ -263,6 +263,7 @@ local WALL_SAME_WAY = 0.98
 local GROUND_REUSE_STEPS = 8
 local GROUND_REUSE_MOVE = 0.05   -- metres it may have slid since
 local GROUND_MISS_DRIFT = 0.01   -- metres up or down a node that found no ground may drift and still find none
+local SAG_PROBE = 0.1            -- m: a node not probed this far below both its neighbours, with no ground by them, probes
 
 -- The ground under a node: a probe, or the last one's answer while the node rests where it was. `ignore`: an entity
 -- the probe looks through (the rope's probeIgnore). `r`: this step in 1/60 s steps.
@@ -849,6 +850,13 @@ function Rope.ApplyWorldCollision(rope, dt)
             local za, zb = groundBeside(nodes[i - 1], p), groundBeside(nodes[i + 1], p)
             local floorZ = za
             if zb and (not floorZ or zb < floorZ) then floorZ = zb end
+            -- Sagging well below both its neighbours, with nothing beside it to go by (a slack rope folded up, its
+            -- neighbours held up off the ground found none within their probes' reach): a probe of its own. (It sank
+            -- 25 cm into the ground and leapt out a frame later, again and again, 5 Dec.)
+            if not floorZ and p.z < math.min(nodes[i - 1].position.z, nodes[i + 1].position.z) - SAG_PROBE then
+                local hit, hz = groundUnder(node, p.x, p.y, p.z, flags, ignoreNear(anchors, p), r)
+                if hit then floorZ = hz end
+            end
             if floorZ then
                 floorZ = floorZ + groundOffset
                 if p.z < floorZ then

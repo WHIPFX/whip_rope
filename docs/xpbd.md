@@ -39,19 +39,30 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
      (along the link and across it, so an end hanging under a tie point stops swinging).
    A hand's grip is one budget per substep shared by every constraint on it. Every constraint's multiplier on an end
    is added up as the rope's own load through that end (its weight, a hanging player).
-3. **World.** Speeds are written back as previousPosition (no node faster than 40 m/s), and classic's ground, wall,
-   car and people collision runs unchanged (client/collision.lua), once per step.
-4. **Ends: the pull.** Between the two ends, from how far apart they are and how fast that changes, classic's model
+3. **World.** Speeds are written back as previousPosition (no node more than 40 m/s faster than the rope's held ends,
+   their cars' and props' own speeds as GTA has them: a rope under a helicopter at 55 m/s keeps up; a cap on a node's
+   own speed held it to 40 and it trailed, 90% long), and classic's ground, wall, car and people collision runs
+   unchanged (client/collision.lua), once per step. A rope let go (an end loose) moves no node more than 40 m/s past
+   its held end in a substep, the constraints' corrections and all: it springs back over a few frames, never leaps.
+4. **Ends, every rope's together** (X.EndsAll, once every rope has taken its step: client/main.lua). Each rope is
+   measured; then **the ropes on each car or prop are settled together**, this step's against this step's: all told
+   they move it at most its cap (MaxAcceleration on it, never less than a 1.5 t car's worth, and its own 60 or 20
+   m/s²); past that, those pulling the way it would go are cut back together, the ropes holding it the other way left
+   as they are, over again until nothing changes (one pull for both ends: a rope cut back on one thing pulls the other
+   as little). A rope alone between two things gets the lower of their caps, classic's ceiling. Then their **hard
+   stops** in turn, each seeing what those before it did to the same thing, within one 40 m/s² on each thing a step.
+   (Each rope alone with the others' pulls of the step before, 5 Dec: two ropes the other way on one car fed back
+   on each other and it buzzed between two posts; three ropes from a tank each counted all of a rope to the ground
+   holding the car back and tore it free; twenty ropes' hard stops kicked one car with 290 m/s².)
+   **The pull.** Between the two ends, from how far apart they are and how fast that changes, classic's model
    with its own settings: **RatedPull** (7500 N) at **Stretch** (15%) of the rope's length, in a straight line up to
    there, then **StiffPull** (36000 N) more for every metre past it; a damper of **PullDamping** (1050) newtons per m/s,
    a quarter of it while they open; springing back, only **Rebound** (0.6) of its easy stretch's pull and
-   **StiffRebound** (0.15) of what is past it. **One pull for both ends** (a rope pulls each end as hard), within the
-   rope's one ceiling: **MaxAcceleration** (20 m/s²) on the lighter of the two things it pulls (never less than a 1.5 t
-   car's worth), a vehicle's 60 m/s² or a prop's 20 m/s² of its own, and a hand's **Grip** when a hand holds an end.
-   As classic's: the other end counts as a thing it pulls only while it moves freely (still, or held back by other
-   ropes, it is an anchor), and the ceiling limits net acceleration: other ropes pulling an end the other way add to
-   it (a tank towing 8 cars in a line, each tied to the one ahead, drags them all; without it the first rope pulled 30
-   kN, nothing moved down the line, and the tank's rope stretched 700%).
+   **StiffRebound** (0.15) of what is past it. **One pull for both ends** (a rope pulls each end as hard), within its
+   ceiling as settled above, and a hand's **Grip** when a hand holds an end. The cap limits net acceleration: other
+   ropes pulling a thing the other way let the ropes pulling it on pull harder (a tank towing 8 cars in a line, each
+   tied to the one ahead, drags them all; without it the first rope pulled 30 kN, nothing moved down the line, and the
+   tank's rope stretched 700%).
    Handed to each car or prop this game moves (Rope.Phys.push) once the rope is taut and pulls with **MinPull** (75 N)
    or more, **whole**: a car feels half of any impulse GTA's ApplyForceToEntity gives it (measured in game, whip_test's
    Rope logic: 49.9% every way of giving it, its speed set in full; Rope.Phys.IMPULSE_FELT), so XPBD gives a car twice
@@ -62,18 +73,25 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    dragged by it like any other: at its hard stop the rope is a chain. But an end HELD DOWN holds, as a post: another
    rope at its hard stop (within 90% of it) ties it back to the ground, or to a thing held down in turn, however far
    down a line (a tank pulling a car tied to the ground is stopped; one towing a line of cars drags it). Held down
-   outranks still. Against an anchor the backstop also takes out the speed other ropes' pulls will add this step past
-   its own pull (they add to its most, as to the ceiling), and closes what is past the hard stretch at 2 a second (at
-   most 0.5 m/s), so a driver at full throttle is held at the hard stop rather than creep a frame's worth every frame.
-   Between two driven cars on one rope it
-   is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N) is the pull and the
-   rope's own load; rope.originPullN / tailPullN what a car or prop there is pulled with (0 when nothing is, so the
-   rope may rest). A hand at its grip counts up rope.originGripFor / tailGripFor (client/drag.lua drags the player or
-   lets go). Past Xpbd.BreakAt, with Xpbd.Breaking on, the rope snaps at the end this game pulls with.
-   **Caught on another rope** (RopeContact.Carry: rope.wrap, client/contact.lua), as classic: how far apart the ends
-   are is measured along the rope's way over the other (each end to where it rests, and between), and each end is
-   pulled toward where it rests, not toward the other end. Measured straight, a rope draped over another between two
-   cars read as slack (the two cars hanging side by side are close together) and they fell through it.
+   outranks still. Against an anchor the backstop also takes out the speed all the ropes' pulls on the thing will add
+   this step past its own pull (they add to its most, as to the ceiling). What is past the hard stretch closes back
+   at 2 a second (at most 0.5 m/s), once a frame (asked every step, four at 15 fps, it drew back four times over and
+   flung a towed car): a driver at full throttle is held at the hard stop rather than creep a frame's worth every
+   frame, and a rope pulled long between two moving things comes back; never against another hard stop holding the
+   same thing to the ground the other way (a car between two posts would be pulled to and fro). Between two driven
+   cars on one rope it is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N)
+   is the pull and the rope's own load; rope.originPullN / tailPullN what a car or prop there is pulled with (0 when
+   nothing is, so the rope may rest). A hand at its grip, or past the rope's hard stretch whatever it pulls (a hand 30
+   m away never let go), counts up rope.originGripFor / tailGripFor (client/drag.lua drags the player or lets go).
+   Past Xpbd.BreakAt, with Xpbd.Breaking on, the rope snaps at the end this game pulls with: its pull and its hard
+   stop together count (since the hard stop could hold a tank, a tank never snapped one).
+   **Caught on another rope** (RopeContact.Carry: rope.wrap, client/contact.lua): how far apart the ends are is
+   measured along the rope's way over the other, and each end is pulled toward where it rests, not toward the other
+   end (measured straight, a rope draped over another between two cars read as slack and they fell through it). Held
+   where it rests, each end's side, from the end to where it rests, is **a rope of its own**: its own length,
+   stretch, pull and hard stop. (One pull for both, from the whole length, two cars caught over a rope hung either
+   side of it as on a pulley with no friction: once one sank a little and the other rose, nothing stopped them, 2.3 m
+   apart and more. Now 0.03 m.)
 
 ## Why cars and props are pulled with a force
 
@@ -189,4 +207,9 @@ handbrake, brakes for a parked truck, a driver holding a speed). /test rope is t
 (tests/harness.lua: a CfxLua-style vector3, natives, entities with mass, a ground and boxes, ray probes), steps them
 as client/main.lua does, and checks the numbers. `ROPE_BASE=<a checkout of main>` adds the classic comparison
 (tests/trace.lua prints every node of a few classic runs to the last digit). `lua54 tests/syntax.lua <files>` parses
-files as CfxLua does (backtick hashes allowed).
+files as CfxLua does (backtick hashes allowed). `lua54 tests/sweep.lua [filter]` runs some 25 scenarios in both
+engines looking for what breaks, and flags what looks wrong (what it found on 5 Dec is in tests/run.lua as tests).
+The harness's cars have no grip, brakes or driver in the air (they kept their tyres' grip carried under a
+helicopter, 5 Dec), never tip or turn of their own, and never meet on the ground; nothing is dragged by a rope
+(client/drag.lua's threads do not run). The tests run under Lua 5.5 too (FiveM Enhanced): LuaLS's exe is one,
+`lua-language-server.exe tests/run.lua`.

@@ -130,9 +130,12 @@ function H.physics(dt)
             local onGround = e.pos.z <= groundZ + 0.02
             if e.kind == 'vehicle' then
                 local vf, vr = dot(v, fwd), dot(v, right)
-                -- tyres: almost no slide sideways
-                vr = vr * math.max(0.0, 1.0 - 12.0 * dt)
-                if e.driver and e.targetSpeed then
+                -- tyres: almost no slide sideways. In the air no tyre, brake or driver acts (a car carried under a
+                -- helicopter kept its tyres' grip sideways and could not be flown off faster than 2.5 m/s, 5 Dec)
+                if onGround then vr = vr * math.max(0.0, 1.0 - 12.0 * dt) end
+                if not onGround then
+                    e.throttle = 0.0
+                elseif e.driver and e.targetSpeed then
                     local want = e.targetSpeed - vf
                     local acc = math.max(-8.0, math.min(e.engine or 5.0, want * 4.0))
                     vf = vf + acc * dt
@@ -608,8 +611,16 @@ function H.run(seconds, fps, onFrame)
             if Rope.Carrying() then
                 Rope.StepTogether(ropes, dt, function(_, what, err) error(what .. ': ' .. tostring(err)) end)
             else
-                for _, rope in pairs(ropes) do
-                    if rope.simulated ~= false and not rope.resting then Rope.UpdateRopePhysics(rope, dt) end
+                if Rope.Xpbd and Rope.Xpbd.EndsAll and Rope.Xpbd.On() then
+                    -- (as client/main.lua: every rope's step, then all their ends together)
+                    for _, rope in pairs(ropes) do
+                        if rope.simulated ~= false and not rope.resting then Rope.UpdateRopeBody(rope, dt) end
+                    end
+                    Rope.Xpbd.EndsAll(ropes, dt)
+                else
+                    for _, rope in pairs(ropes) do
+                        if rope.simulated ~= false and not rope.resting then Rope.UpdateRopePhysics(rope, dt) end
+                    end
                 end
                 Rope.TouchRopes(ropes, dt)
             end
