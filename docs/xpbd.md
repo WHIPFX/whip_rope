@@ -59,7 +59,13 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
    **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by what each weighs (a still one
    holds), the pull and it together at most half as much again as that ceiling (the other still: as the ceiling of
    the one it slows, a tank's on a tank), and at most 40 m/s² from any one thing. An end other ropes hold back is
-   dragged by it like any other: at its hard stop the rope is a chain. Between two driven cars on one rope it
+   dragged by it like any other: at its hard stop the rope is a chain. But an end HELD DOWN holds, as a post: another
+   rope at its hard stop (within 90% of it) ties it back to the ground, or to a thing held down in turn, however far
+   down a line (a tank pulling a car tied to the ground is stopped; one towing a line of cars drags it). Held down
+   outranks still. Against an anchor the backstop also takes out the speed other ropes' pulls will add this step past
+   its own pull (they add to its most, as to the ceiling), and closes what is past the hard stretch at 2 a second (at
+   most 0.5 m/s), so a driver at full throttle is held at the hard stop rather than creep a frame's worth every frame.
+   Between two driven cars on one rope it
    is still a strap (Keep.SplitRelease). Each end's tension (rope.originTension / tailTension, N) is the pull and the
    rope's own load; rope.originPullN / tailPullN what a car or prop there is pulled with (0 when nothing is, so the
    rope may rest). A hand at its grip counts up rope.originGripFor / tailGripFor (client/drag.lua drags the player or

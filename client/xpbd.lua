@@ -49,6 +49,9 @@ local VEHICLE_MOST = 60.0     -- m/s²: the most a vehicle is pulled with (class
 local PROP_MOST = 20.0        -- m/s²: the most a prop is pulled with, never fired off (classic's PropMaxAcceleration)
 local BACKSTOP = 40.0         -- m/s² on a BASE_KG car: the most the backstop pulls with (classic's BackstopPull)
 local BACKSTOP_SHARE = 1.5    -- the pull and the backstop together: at most this times the rope's ceiling on a thing
+local HARD_CATCH = 2.0        -- /s: against an anchor, the share of the way past the hard stretch closed back a second
+local HARD_CATCH_MAX = 0.5    -- m/s: and no faster
+local HELD_AT = 0.9           -- a rope this share of its hard stretch on holds what it is tied to (an anchor, held down)
 local CLOSING = -0.05         -- m/s: the ends closing faster than this, the rope springs back (classic's)
 local MAX_STRAIN = 3.0        -- the links never take more stretch than this (a rope 4 times its length is gone)
 local PULL_ALONG = 0.5        -- m: an end is pulled toward the node about this far along the rope (the way it leaves)
@@ -730,6 +733,48 @@ local function ceilingFor(cfg, rope, e, other, px, py, pz)
     return most + Rope.Phys.pullAgainst(rope, e.entity, PULLED)
 end
 
+--- Is `entity` held where it is, against the way `rope` pulls it (dx, dy, dz), by another rope at its hard stop tied to
+--- the ground, or to a thing held so in turn, however far down a line? To this rope's hard stop it is then an anchor, as
+--- a post. (A tank pulling a car also tied to the ground yanked the car along at its rope's hard stop, a chain, and the
+--- rope to the ground stretched for ever, in game 5 Dec. A line of cars held back only by each other is no anchor: it
+--- is dragged, as before.) Each thing is looked at once a question (SEEN, stamped), so a ring of ropes ends.
+local SEEN, seenStamp = {}, 0
+local function heldDown(rope, entity, dx, dy, dz)
+    SEEN[entity] = seenStamp
+    for _, other in pairs(Rope.System.ropes) do
+        local o = other.xp
+        -- (at its hard stop: within HELD_AT of its hard stretch, as the backstop's catch-up keeps it right there)
+        if other ~= rope and other.simulated ~= false and o and o.tethered and o.path and o.L
+            and o.path >= o.L * (1.0 + o.hard * HELD_AT) then
+            for k = 1, 2 do
+                local w = k == 1 and 'origin' or 'tail'
+                local d = other[w .. 'PullDir']
+                if other[w .. 'Entity'] == entity and d and d.x * dx + d.y * dy + d.z * dz < -0.5 then
+                    local far = k == 1 and 'tail' or 'origin'
+                    local farType = other[far .. 'Type']
+                    if farType == 'fixed' then return true end
+                    local farEntity, fd = other[far .. 'Entity'], other[far .. 'PullDir']
+                    if fd and farEntity and SEEN[farEntity] ~= seenStamp
+                        and (farType == 'vehicle' or farType == 'object')
+                        and heldDown(other, farEntity, fd.x, fd.y, fd.z) then
+                        return true
+                    end
+                end
+            end
+        end
+    end
+    return false
+end
+
+local function anchored(rope, entity, dx, dy, dz)
+    seenStamp = seenStamp + 1
+    if seenStamp > 1e9 then
+        seenStamp = 1
+        SEEN = {}
+    end
+    return heldDown(rope, entity, dx, dy, dz)
+end
+
 --- Two driven cars on one rope (the other end another game's): a strap, nothing given back once they come together
 --- faster than Keep.SplitRelease.
 local function strapLets(rope, e, ux, uy, uz)
@@ -857,33 +902,59 @@ function X.Ends(rope, dt)
     -- still one holds, the moving one takes it all), at most BACKSTOP on a car's worth this step: a hard stop that is
     -- felt, never a kick. Only what this game moves is moved.
     local hardAt = s.L * (1.0 + s.hard)
-    if s.tethered and d > hardAt and rate > 0.0 then
+    if s.tethered and d > hardAt then
         local w1 = e1.role == 'body' and 1.0 / e1.mass or 0.0
         local w2 = e2.role == 'body' and 1.0 / e2.mass or 0.0
-        -- (A still end holds; the one that moves takes it all. An end other ropes hold back is yanked as any: at its
-        -- hard stop the rope is a chain, and drags what it is tied to, which drags what is tied to that. Held, as
-        -- classic holds it, a tank towing 8 cars in a line was stopped at the first rope's hard stop and the line
-        -- stalled, 4 Dec.)
-        if w1 > 0.0 and w2 > 0.0 and e1.still ~= e2.still then
-            if e1.still then w1 = 0.0 else w2 = 0.0 end
+        -- (A still end holds; the one that moves takes it all. So does one another rope at its hard stop holds to the
+        -- ground (anchored): a car tied back to a post is no chain to drag, and the tank pulling it is stopped. An end
+        -- other ropes merely hold back is yanked as any: at its hard stop the rope is a chain, and drags what it is
+        -- tied to, which drags what is tied to that. Held, as classic holds it, a tank towing 8 cars in a line was
+        -- stopped at the first rope's hard stop and the line stalled, 4 Dec.)
+        -- (Held to the ground outranks still: a tank crawling against such a car reads as still, and shared by
+        -- weight the car took the hard stop and was yanked on, 5 Dec.)
+        if w1 > 0.0 and w2 > 0.0 then
+            local fix1 = anchored(rope, e1.entity, ax, ay, az) and 2 or e1.still and 1 or 0
+            local fix2 = anchored(rope, e2.entity, bx, by, bz) and 2 or e2.still and 1 or 0
+            if fix1 ~= fix2 then
+                if fix1 > fix2 then w1 = 0.0 else w2 = 0.0 end
+            end
         end
-        if w1 + w2 > 0.0 then
+        -- Against an anchor (one thing to slow, no hand), other ropes pulling it the other way: how hard (N), and the
+        -- speed their pulls this step will open it by past what this rope pulls it back with. That is taken out too, so
+        -- it holds rather than lets it creep a step's worth every step (a car held to the ground while a tank pulled
+        -- it crept on at 0.15 m/s, the tank with it, and both ropes stretched for ever, 5 Dec).
+        local against, open = 0.0, rate
+        if not hand and (w1 > 0.0) ~= (w2 > 0.0) then
+            local r = e2
+            PULLED.x, PULLED.y, PULLED.z = bx, by, bz
+            if w1 > 0.0 then r, PULLED.x, PULLED.y, PULLED.z = e1, ax, ay, az end
+            against = Rope.Phys.pullAgainst(rope, r.entity, PULLED)
+            if against > r.given then open = open + (against - r.given) * dt / r.mass end
+            -- What is already past its hard stretch closes back at HARD_CATCH a second (at most HARD_CATCH_MAX): a
+            -- driver held there at full throttle stays there, rather than creep on a frame's worth of its engine every
+            -- frame (a tank against a car tied to the ground crept 5 cm/s, its rope stretching for ever, 5 Dec)
+            open = open + math.min((d - hardAt) * HARD_CATCH, HARD_CATCH_MAX)
+        end
+        if w1 + w2 > 0.0 and open > 0.0 then
             -- No thing takes more than BACKSTOP (m/s²) from it: a car's worth on a car, a tank's on a tank (capped as a
             -- car's force, a tank drove on and the rope stretched for ever, 4 Dec)
-            local j = math.min(rate / (w1 + w2), BACKSTOP * dt / math.max(w1, w2))
+            local j = math.min(open / (w1 + w2), BACKSTOP * dt / math.max(w1, w2))
             -- With the pull above, never more than half as much again as the rope's ceiling (both ends free), or as
             -- the ceiling of the one thing it slows (the other still: a car on a parked truck is stopped as hard as it
             -- could pull, a tank as a tank): a hard stop felt, never a kick. A hand holds no harder than its grip.
+            -- Against an anchor, other ropes pulling the thing the other way add to it (the ceiling limits NET
+            -- acceleration): a rope tied to the ground holds a car however hard a tank pulls it away (capped at a car's
+            -- own, the tank's rope out-pulled it and the rope to the ground stretched for ever, 5 Dec).
             local most2
             if hand then
                 most2 = cfg.grip
             elseif w1 > 0.0 and w2 > 0.0 then
                 most2 = BACKSTOP_SHARE * ceiling
             else
-                most2 = BACKSTOP_SHARE * cfg.maxAccel * math.max(BASE_KG, w1 > 0.0 and e1.mass or e2.mass)
+                local r = w1 > 0.0 and e1 or e2
+                most2 = BACKSTOP_SHARE * cfg.maxAccel * math.max(BASE_KG, r.mass) + against
             end
-            j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)
-            if w1 > 0.0 and Rope.Phys.weMove(e1.entity) then give(rope, e1, ax * j * w1, ay * j * w1, az * j * w1) end
+            j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)            if w1 > 0.0 and Rope.Phys.weMove(e1.entity) then give(rope, e1, ax * j * w1, ay * j * w1, az * j * w1) end
             if w2 > 0.0 and Rope.Phys.weMove(e2.entity) then give(rope, e2, bx * j * w2, by * j * w2, bz * j * w2) end
             rope.debugLimitDv = j * (w1 + w2)
         end

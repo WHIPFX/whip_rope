@@ -776,6 +776,52 @@ test('tank_chain', function()
     end
 end)
 
+test('tank_held_by_ground', function()
+    -- Seen in game (5 Dec): a tank pulling a car that was also tied to the ground strolled on, dragging the car, and the
+    -- rope to the ground stretched for ever. A car held so (or the end of a line of cars, the last tied to the ground) is
+    -- an anchor to the tank's rope's hard stop: the tank is stopped, and every rope stays at its hard stop.
+    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        for _, line in ipairs({ 1, 3 }) do
+            H.reset()
+            H.config(engine, { ['Drag.Enabled'] = false })
+            local tank = H.addVehicle({ pos = vec(0, 8, 0.7), heading = 0.0, driver = true, targetSpeed = 6.0, engine = 4.0,
+                mass = 60000.0, netId = 100 })
+            local cars, ropes = {}, {}
+            for i = 1, line do
+                cars[i] = H.addVehicle({ pos = vec(0, -6.5 * (i - 1), 0.7), heading = 0.0, mass = 1500.0, netId = i, brakes = 6.0 })
+            end
+            local function tie(origin, tail)
+                ropes[#ropes + 1] = H.rope({ origin = origin, tail = tail, count = 17, link = 0.25 })
+            end
+            tie({ vehicle = tank, offset = vec(0, -5.0, 0) }, { vehicle = cars[1], offset = vec(0, 2.2, 0) })
+            for i = 2, line do tie({ vehicle = cars[i - 1], offset = vec(0, -2.2, 0) }, { vehicle = cars[i], offset = vec(0, 2.2, 0) }) end
+            tie({ vehicle = cars[line], offset = vec(0, -2.2, 0) }, { fixed = vec(0, -6.5 * (line - 1) - 6.2, 0.3) })
+            local t, at12, longest = 0.0, nil, 0.0
+            H.run(20.0, 60, function()
+                t = t + 1 / 60
+                if t >= 12.0 then
+                    at12 = at12 or H.entity(tank).pos
+                    for _, r in ipairs(ropes) do
+                        local d = 0.0
+                        for k = 2, #r.nodes do d = d + #(r.nodes[k].position - r.nodes[k - 1].position) end
+                        longest = math.max(longest, d / H.natural(r) - 1)
+                    end
+                end
+            end)
+            local crept = #(H.entity(tank).pos - at12)
+            local fine = true
+            for _, r in ipairs(ropes) do fine = fine and H.finite(r) end
+            print(('  %-7s %d car(s), the last tied to the ground: the tank moved %s m in the last 8 s; ropes at most %s%%'
+                .. ' stretched then'):format(engine, line, fmt(crept), fmt(longest * 100)))
+            check(fine, engine .. ': finite')
+            if engine == 'xpbd' then
+                check(crept < 0.3, ('xpbd, %d car(s): the tank is held (%s m in 8 s)'):format(line, fmt(crept)))
+                check(longest < 0.6, ('xpbd, %d car(s): no rope stretches on (%s%%)'):format(line, fmt(longest * 100)))
+            end
+        end
+    end
+end)
+
 test('hand_lets_go', function()
     -- Holding a rope tied to a car that drives off: past a moment at the grip, the hold loop lets go
     H.reset()
