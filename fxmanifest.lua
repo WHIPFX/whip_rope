@@ -19,6 +19,7 @@ client_scripts {
     'client/xpbd.lua',         -- the XPBD engine: the rope and what it pulls solved together (Physics.Solver)
     'client/collision.lua',    -- the ground, walls, people walking through it, explosions
     'client/contact.lua',      -- ropes against each other
+    'client/classic.lua',      -- the three engines; Classic is main's own rope, from client/classic/ (files, below)
     'client/mesh.lua',         -- the rope's model pieces, and GTA's own rope along them
     'client/visuals.lua',      -- the rope's look, and someone hanging off it
     'client/hang_ragdoll.lua', -- someone hanging off it as a ragdoll (Config.PlayerHang.Style)
@@ -41,9 +42,11 @@ server_scripts {
     'server/director.lua', -- the Director's rope cards
 }
 
--- the item's picture
+-- the item's picture; and the Classic engine's files (main 1.0.2's own physics, collision and contact), read and run by
+-- client/classic.lua in a table of their own rather than as scripts here
 files {
     'html/img/items/*.webp',
+    'client/classic/*.lua',
 }
 
 -- the rope piece models (in stream/)

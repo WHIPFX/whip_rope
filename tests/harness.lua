@@ -355,6 +355,14 @@ N.RegisterKeyMapping = function() end
 N.TriggerEvent = function(name, ...) H.events[#H.events + 1] = { name = name, args = { ... }, local_ = true } end
 N.TriggerServerEvent = function(name, ...) H.events[#H.events + 1] = { name = name, args = { ... } } end
 N.GetCurrentResourceName = function() return 'whip_rope' end
+-- A file of the resource being run (client/classic.lua reads main's engine files so), backtick hashes as CfxLua makes them
+N.LoadResourceFile = function(_, path)
+    local f = io.open((H.root or '.') .. '/' .. path, 'rb')
+    if not f then return nil end
+    local text = f:read('a')
+    f:close()
+    return (text:gsub('`([%w_]+)`', function(name) return tostring(H.joaat(name)) end))
+end
 N.GetResourceState = function() return 'started' end
 N.IsDisabledControlJustPressed = function() return false end
 N.DrawLine = function() end
@@ -467,7 +475,7 @@ H.root = ROOT
 local CLIENT = {
     'config.lua', 'shared/settings.lua',
     'client/state.lua', 'client/physics.lua', 'client/xpbd.lua', 'client/collision.lua', 'client/contact.lua',
-    'client/mesh.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
+    'client/classic.lua', 'client/mesh.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
     'client/drag.lua', 'client/keep.lua', 'client/ui.lua', 'client/main.lua', 'client/api.lua',
     'client/bench.lua',
 }
@@ -486,6 +494,7 @@ local function joaat(s)
     h = (h + (h << 15)) & 0xFFFFFFFF
     return h
 end
+H.joaat = joaat
 
 --- A file as CfxLua reads it: its backtick hashes made numbers (in comments too, where they change nothing).
 local function cfxLoad(path)

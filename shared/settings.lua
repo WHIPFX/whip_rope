@@ -10,8 +10,9 @@
 -- one that joins or comes near later too.
 -- What a rope bumps into (props, cars, people) is read where its checks run (client/collision.lua), so a change
 -- counts at once, for ropes already out too. The map is always checked: there is no setting for it.
--- The rope engine (Physics.Solver: classic or XPBD) and each engine's own settings are read every step, so a change
--- counts at once, and a rope already out switches engine where it is. Each engine's rows show only while it is picked.
+-- The rope engine (Physics.Solver: classic, verlet or xpbd) and each engine's own settings are read every step, so a
+-- change counts at once, and a rope already out switches engine where it is. Each engine's rows show only while it is
+-- picked. Classic (main's rope) has none: it reads its tuning as config.lua has it (client/classic.lua).
 
 -- The gap between two nodes is worked out from the length and the count (config.lua): again when either changes.
 local function relink()
@@ -50,33 +51,34 @@ Whip.configPage({
             { key = 'Physics.Solver', type = 'enum', label = 'Rope engine',
               options = {
                   { value = 'classic', label = 'Classic' },
-                  { value = 'xpbd', label = 'XPBD (real masses, real tension)' },
+                  { value = 'verlet', label = 'Verlet' },
+                  { value = 'xpbd', label = 'XPBD (Experimental)' },
               },
-              help = 'How ropes are worked out. Classic: the original. The rope is pulled to length by repeated passes, and how hard it pulls a car is a separate tuned model (a spring curve, a backstop and a pull back). XPBD: the rope and the cars or props it is tied to are solved together with their real masses, so the pull, the stretch limit, the snap when it is let go and its tension all come out of the one solve; a hand holds with a grip, and a rope can be set to snap past its strength. XPBD is the stiffer rope for the same cost. Every player uses the engine set here, and ropes already out switch over where they are. Each engine\'s own settings show below while it is the one picked.' },
-            { key = 'Physics.Damping', type = 'number', min = 0.9, max = 1, step = 0.005, label = 'Air (both engines)',
+              help = 'How ropes are worked out. Classic: whip_rope 1.0.2\'s own rope, exactly as it was (none of the settings below change it). The rope is pulled to length by repeated passes, and how hard it pulls a car is a separate tuned model (a spring curve, a backstop and a pull back). Verlet: the same kind of rope with the changes made since, and its tuning below. XPBD: the rope and the cars or props it is tied to are solved together with their real masses, so the pull, the stretch limit, the snap when it is let go and its tension all come out of the one solve; a hand holds with a grip, and a rope can be set to snap past its strength. Experimental. Every player uses the engine set here, and ropes already out switch over where they are. Each engine\'s own settings show below while it is the one picked.' },
+            { key = 'Physics.Damping', type = 'number', min = 0.9, max = 1, step = 0.005, label = 'Air (Verlet and XPBD)',
               help = 'The share of its speed a rope keeps each 1/60 s as it swings through the air. 1: it swings for ever; 0.99: it settles in a few seconds; 0.95: it barely swings.' },
 
-            -- Classic
+            -- Verlet
             { key = 'Physics.ConstraintIterations', type = 'int', min = 4, max = 64, label = 'Passes a step',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'How many times each step the rope is pulled back to its length. More: a stiffer rope that stretches less under a load, at a cost on every player near it.' },
             { key = 'Coupling.ElasticStretch', type = 'number', min = 0.01, max = 0.5, step = 0.01, label = 'Easy stretch',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'How far past its length a rope stretches easily (0.15: 15%), pulling up to Pull at the easy stretch. Past it, it pulls much harder. Holding a rope stretched this far behind a car going away drags you.' },
             { key = 'Coupling.ElasticPull', type = 'number', min = 0, max = 30, step = 0.5, unit = 'm/s²', label = 'Pull at the easy stretch',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'How hard a rope stretched to its easy stretch pulls, as the speed it gives a 1.5 t car each second.' },
             { key = 'Coupling.StiffPull', type = 'number', min = 0, max = 100, step = 1, unit = 'm/s² a metre', label = 'Pull past it',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'How much harder it pulls for every metre past its easy stretch.' },
             { key = 'Coupling.MaxStretch', type = 'number', min = 0.5, max = 3, step = 0.1, label = 'Backstop',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'How far past its length (1: twice as long) a rope stretches before it stops the ends getting further apart at all.' },
             { key = 'Coupling.PullBack', type = 'bool', label = 'Draws its ends back to slack',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'A stretched rope nothing holds open draws what it is tied to back until it is slack again. Off: it stays stretched.' },
             { key = 'Physics.EnergyStorageEnabled', type = 'bool', label = 'Snaps back when let go',
-              shownWhen = { path = 'Physics.Solver', equals = 'classic' },
+              shownWhen = { path = 'Physics.Solver', equals = 'verlet' },
               help = 'A taut rope let go springs back a little.' },
 
             -- XPBD

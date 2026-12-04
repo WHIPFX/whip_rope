@@ -207,6 +207,7 @@ end
 --- Where an explosion near `center` is, by halving spheres (at most ~35 IsExplosionInSphere calls),
 --- or nil when it never narrowed down at all (never "at the rope's middle").
 function Rope.FindExplosionPosition(center, radius)
+    if Rope.UseClassic() then return Rope.Classic.FindExplosionPosition(center, radius) end   -- (Classic: main's own)
     local pos = center
     local r = radius
     local located = false
@@ -519,6 +520,7 @@ end
 --- (ApplyExplosionInteraction). Answers what, or nil.
 ---@return string|nil
 function Rope.DisturbedNear(rope, box)
+    if Rope.UseClassic() then return Rope.Classic.DisturbedNear(rope, box) end   -- (Classic: main's own)
     if Rope.System.recentExplosions[1] then return 'an explosion' end
     local pi = Config.PlayerInteraction
     if pi.Enabled then

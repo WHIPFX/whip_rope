@@ -367,7 +367,8 @@ CreateThread(function()
                     WhipCost.stop('rope: frame, drawing', cost)
                     -- Drawn where it lies: still long enough, it rests from the next frame. Looked at ten times a second,
                     -- not every frame: resting asks for REST_AFTER of stillness, and a look compares every node
-                    if now >= (rope.restLookAt or 0) then
+                    -- (Classic, as main: every frame)
+                    if now >= (rope.restLookAt or 0) or Rope.UseClassic() then
                         rope.restLookAt = now + REST_LOOK_MS
                         ok, err = pcall(noteRest, rope, now)
                         if not ok then report(ropeKey, 'the rest check', err) end

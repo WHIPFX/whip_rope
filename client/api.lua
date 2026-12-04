@@ -77,7 +77,7 @@ end)
 --- pull model hands a car or prop tied there (0 at a hand, a post or the ground). false and why when there is no such
 --- rope on this game.
 ---@param id number   the rope's id, as CreateRope gave it
----@return table|false tension { origin = N, tail = N, engine = 'classic' | 'xpbd' }
+---@return table|false tension { origin = N, tail = N, engine = 'classic' | 'verlet' | 'xpbd' }
 ---@return string|nil why
 exports('GetRopeTension', function(id)
     local rope = Rope.GetRopeByServerId(tonumber(id))
@@ -86,7 +86,7 @@ exports('GetRopeTension', function(id)
     return {
         origin = (xpbd and rope.originTension or rope.originPullN) or 0.0,
         tail = (xpbd and rope.tailTension or rope.tailPullN) or 0.0,
-        engine = xpbd and 'xpbd' or 'classic',
+        engine = Rope.Engine(),
     }
 end)
 
@@ -129,7 +129,7 @@ exports('GetRopeState', function(id)
     end
     if elapsed > 0.0 or not rope.stateSeen then rope.stateSeen, rope.stateSeenAt = snap, now end
     return {
-        engine = Rope.Xpbd.On() and 'xpbd' or 'classic',
+        engine = Rope.Engine(),
         simulated = rope.simulated ~= false,
         resting = rope.resting == true,
         nodes = n,

@@ -589,6 +589,8 @@ local function drivenAway(rope, which, away)
 end
 
 function Rope.ApplyRopeLimit(rope, frameDt)
+    -- Classic: main's own (client/classic.lua)
+    if Rope.UseClassic() then return Rope.Classic.ApplyRopeLimit(rope, frameDt) end
     -- The XPBD engine holds the rope to its length inside its own solve (client/xpbd.lua)
     if Rope.Xpbd.On() then
         rope.debugLimitDv, rope.debugReturnDv = 0, 0
@@ -850,9 +852,9 @@ end
 function Rope.StepBegin(rope, deltaTime)
     -- The XPBD engine (Config.Physics.Solver, client/xpbd.lua) steps the rope its own way in the same four parts
     if Rope.Xpbd.On() then return Rope.Xpbd.Begin(rope, deltaTime) end
-    if rope.engine ~= 'classic' then
-        -- Switched from XPBD: the nodes are shared, its solve state is not
-        rope.engine, rope.xp = 'classic', nil
+    if rope.engine ~= 'verlet' then
+        -- Switched from another engine: the nodes are shared, its solve state is not
+        rope.engine, rope.xp = 'verlet', nil
     end
     local r = Rope.StepScale(deltaTime)
     -- The ends pinned first (no pull yet: the rope is not settled until the constraints have run)
@@ -1024,6 +1026,8 @@ function Rope.SolvePasses(dt)
 end
 
 function Rope.UpdateRopePhysics(rope, deltaTime)
+    -- Classic: main's own step (client/classic.lua)
+    if Rope.UseClassic() then return Rope.ClassicStep(rope, deltaTime) end
     Rope.StepBegin(rope, deltaTime)
     Rope.StepSolve(rope, 1, Rope.SolvePasses(deltaTime))
     Rope.StepWorld(rope, deltaTime)

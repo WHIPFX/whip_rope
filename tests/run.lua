@@ -47,7 +47,7 @@ end
 -- ============================================================================
 
 test('hanging', function()
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local rope = H.rope({ origin = { fixed = vec(0, 0, 10) }, start = vec(0, 0, 10) })
@@ -81,13 +81,13 @@ test('sag_between_posts', function()
 end)
 
 test('hanging_player', function()
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local rope = H.rope({ origin = { fixed = vec(0, 0, 6) }, tail = { fixed = vec(5, 0, 6) } })
         local mid = math.floor(#rope.nodes / 2)
         Rope.HangingPlayers[42] = { serverRopeId = rope.serverRopeId, nodeIndex = mid }
-        if engine == 'classic' then Rope.SetHangingNodeMass(rope.nodes[mid]) end
+        if engine == 'verlet' then Rope.SetHangingNodeMass(rope.nodes[mid]) end
         H.run(6.0, 60)
         local held, nHeld, lo, hi = 0.0, 0, math.huge, -math.huge
         H.run(2.0, 60, function()
@@ -135,7 +135,7 @@ local function towPost(engine, overrides, seconds)
 end
 
 test('tow_post', function()
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local rope, car, farthest, most, mean = towPost(engine)
         local v = #H.entity(car).vel
         print(('  %-7s farthest %s m (rope %s)  car %s m/s at the end  tension mean %s N peak %s N'):format(engine,
@@ -175,7 +175,7 @@ local function towCar(engine, fps, overrides, seconds, between)
 end
 
 test('tow_car', function()
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local rope, a, b, rel, longest, most = towCar(engine)
         local va, vb = #H.entity(a).vel, #H.entity(b).vel
         print(('  %-7s towing car %s m/s, towed %s m/s, speed gap (last 2 s) %s, longest %s m, peak %s N'):format(engine,
@@ -193,7 +193,7 @@ test('parked_slack', function()
     -- Two parked cars on a slack rope: the rope only lies there. Nothing is pushed, so neither car wakes or has its
     -- handbrake let off (the jelly rope seen in game: XPBD pushed both every frame, the handbrakes came off, and the
     -- cars and the rope rocked for ever)
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, netId = 1 })
@@ -246,14 +246,14 @@ test('truck_snag_and_tow', function()
     -- What was seen in game with XPBD's first settings: against a snagged truck the car stopped dead (the rope a chain),
     -- and the free truck was dragged like a toy. Classic is the baseline: XPBD near it.
     local r = {}
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         r[engine] = { snag = truck(engine, true, 6.0), tow = truck(engine, false, 8.0) }
         local sn, tw = r[engine].snag, r[engine].tow
         print(('  %-7s snagged: car went %s m, rope at most %s m, pull %s N | free: car %s m, truck %s m, rope at most %s m'):format(
             engine, fmt(sn.carMoved), fmt(sn.longest), fmt(sn.meanPull), fmt(tw.carMoved), fmt(tw.truckMoved), fmt(tw.longest)))
         check(H.finite(sn.rope) and H.finite(tw.rope), engine .. ': finite')
     end
-    local c, x = r.classic, r.xpbd
+    local c, x = r.verlet, r.xpbd
     check(x.snag.longest >= c.snag.longest * 0.8, ('xpbd: against the snag the rope stretches as classic\'s (%s m, classic %s m)'):format(
         fmt(x.snag.longest), fmt(c.snag.longest)))
     check(x.snag.carMoved >= c.snag.carMoved * 0.6, ('xpbd: the car is held back, not stopped dead (%s m, classic %s m)'):format(
@@ -273,7 +273,7 @@ test('taut_straight', function()
     -- their length, carried no pull, sagged, and sagged anew with every change in the span (here: 0.76 m/s up and down,
     -- twice classic's). Now they carry the pull at their own length.
     local wave = {}
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 10.0, engine = 4.0, netId = 1 })
@@ -295,7 +295,7 @@ test('taut_straight', function()
         print(('  %-7s the middle at most %s m below the line, moving up and down %s m/s'):format(engine, fmt(sagMax), fmt(wave[engine])))
         check(frames > 100, engine .. ': the rope was taut for the run')
     end
-    check(wave.xpbd <= wave.classic, ('xpbd\'s taut rope no wavier than classic\'s (%s m/s, classic %s)'):format(fmt(wave.xpbd), fmt(wave.classic)))
+    check(wave.xpbd <= wave.verlet, ('xpbd\'s taut rope no wavier than classic\'s (%s m/s, classic %s)'):format(fmt(wave.xpbd), fmt(wave.verlet)))
 end)
 
 test('taut_settles', function()
@@ -327,7 +327,7 @@ test('taut_settles', function()
         return hi - lo, n > 0 and sum / n or 0.0
     end
     for _, stretch in ipairs({ 0.15, 1.05 }) do
-        local cSwing = bounce('classic', stretch, 60)
+        local cSwing = bounce('verlet', stretch, 60)
         for _, fps in ipairs({ 60, 290, 384 }) do
             local swing, still = bounce('xpbd', stretch, fps)
             print(('  %3.0f%% at %3d fps: the middle swings %s m (3-5 s; classic %s), nodes %s m/s after 5 s'):format(
@@ -385,7 +385,7 @@ test('people_push', function()
         for i = 1, #a do most = math.max(most, #(a[i] - b[i])) end
         return most
     end
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local none, c0 = run(engine, nil)
         local walk, cw = run(engine, 'walking')
         local stand, cs = run(engine, 'standing')
@@ -409,7 +409,7 @@ test('braked_truck', function()
     -- its hard stretch (a car hitting it fast runs a little past: never further than classic's), and the car is held
     -- back, never flung.
     local classicLongest = nil
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 12.0, engine = 6.0,
@@ -434,7 +434,7 @@ test('braked_truck', function()
         print(('  %-7s truck moved %s m, rope at most %s m (%s%%), hardest pull %s N, car pulled back at most %s m/s²'):format(
             engine, fmt(truckMoved), fmt(longest), fmt((longest / L - 1) * 100), fmt(most), fmt(yank)))
         check(H.finite(rope), engine .. ': finite')
-        if engine == 'classic' then classicLongest = longest end
+        if engine == 'verlet' then classicLongest = longest end
         if engine == 'xpbd' then
             check(truckMoved < 0.5, 'xpbd: the braked truck stays (' .. fmt(truckMoved) .. ' m)')
             check(most < 70000, 'xpbd: the pull stays within its ceiling (' .. fmt(most) .. ' N)')
@@ -484,7 +484,7 @@ test('hand_tow', function()
 end)
 
 test('snap_back', function()
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
         local rope = H.rope({ origin = { fixed = vec(0, 0, 3) }, tail = { fixed = vec(6.9, 0, 3) } })
@@ -506,8 +506,8 @@ end)
 
 test('engine_switch', function()
     local fastest = 0.0
-    local rope, _, b = towCar('classic', 60, nil, 6.0, function(t, r)
-        if t > 2.0 and t < 4.0 then Config.Physics.Solver = 'xpbd' elseif t >= 4.0 then Config.Physics.Solver = 'classic' end
+    local rope, _, b = towCar('verlet', 60, nil, 6.0, function(t, r)
+        if t > 2.0 and t < 4.0 then Config.Physics.Solver = 'xpbd' elseif t >= 4.0 then Config.Physics.Solver = 'verlet' end
         fastest = math.max(fastest, H.maxNodeSpeed(r, 1 / 60))
     end)
     print(('  classic -> xpbd -> classic: fastest node %s m/s, towed %s m/s'):format(fmt(fastest), fmt(#H.entity(b).vel)))
@@ -568,7 +568,7 @@ test('performance', function()
     -- XPBD cut every step into 8 substeps whatever its length, 2400 a second, and cost more than classic). Now a step's
     -- substeps follow its length: the cost a second stays put whatever the frame rate.
     local perSecond = {}
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         perSecond[engine] = {}
         for _, fps in ipairs({ 60, 300 }) do
             H.reset()
@@ -584,8 +584,8 @@ test('performance', function()
             check(H.finite(rope), engine .. ' at ' .. fps .. ' fps: finite')
         end
     end
-    check(perSecond.xpbd[300] < perSecond.classic[300], ('xpbd at 300 fps costs less than classic (%s ms a second, classic %s)'):format(
-        fmt(perSecond.xpbd[300]), fmt(perSecond.classic[300])))
+    check(perSecond.xpbd[300] < perSecond.verlet[300], ('xpbd at 300 fps costs less than classic (%s ms a second, classic %s)'):format(
+        fmt(perSecond.xpbd[300]), fmt(perSecond.verlet[300])))
     H.config('xpbd')
     check(Rope.SolvePasses(1 / 300) == 2 and Rope.SolvePasses(1 / 60) == 8,
         ('xpbd cuts a step by its length: %d substeps at 300 fps, %d at 60'):format(Rope.SolvePasses(1 / 300), Rope.SolvePasses(1 / 60)))
@@ -636,23 +636,23 @@ test('settings_page', function()
     local solver = byKey['Physics.Solver']
     local values = {}
     for _, o in ipairs(solver and solver.options or {}) do values[o.value] = true end
-    check(values.classic and values.xpbd, 'the engine can be set to classic or xpbd')
+    check(values.classic and values.verlet and values.xpbd, 'the engine can be set to classic, verlet or xpbd')
     local wrong = {}
     for _, r in ipairs(rows) do
         local isX = r.key:match('^Xpbd%.') ~= nil
         local w = r.shownWhen
         if isX and not (w and w.path == 'Physics.Solver' and w.equals == 'xpbd') then wrong[#wrong + 1] = r.key end
-        if w and w.path == 'Physics.Solver' and w.equals == 'classic' and isX then wrong[#wrong + 1] = r.key end
+        if w and w.path == 'Physics.Solver' and w.equals == 'verlet' and isX then wrong[#wrong + 1] = r.key end
     end
     check(#wrong == 0, 'every XPBD setting shows only with XPBD (' .. table.concat(wrong, ', ') .. ')')
     local classicRows = 0
     for _, r in ipairs(rows) do
-        if r.shownWhen and r.shownWhen.path == 'Physics.Solver' and r.shownWhen.equals == 'classic' then
+        if r.shownWhen and r.shownWhen.path == 'Physics.Solver' and r.shownWhen.equals == 'verlet' then
             classicRows = classicRows + 1
         end
     end
-    print(('  %d rows; %d shown only with Classic'):format(#rows, classicRows))
-    check(classicRows >= 5, 'Classic has its own rows too')
+    print(('  %d rows; %d shown only with Verlet'):format(#rows, classicRows))
+    check(classicRows >= 5, 'Verlet has its own rows too')
 end)
 
 test('carry_together', function()
@@ -719,13 +719,13 @@ test('catch_falling_cars', function()
     -- the cars hang either side. XPBD pulled along the straight line between its ends: the two cars hanging side by side
     -- are close together, the rope read as slack, and they fell. Classic, as on main, is said and not checked: a car feels
     -- half of each push it hands (GTA's, modelled here: client/physics.lua), and in game, as here, they tear through.
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local r = catch(engine)
         print(('  %-7s %s s after the let-go: cars at %s / %s m (rope a 100 m up, its lowest %s), %s m apart; held %s s: %s'):format(
             engine, fmt(CATCH_HOLD_S), fmt(r.z1), fmt(r.z2), fmt(r.lowestA), fmt(r.apart), fmt(r.heldFor),
             r.caught and 'caught' or 'FELL'))
         check(H.finite(r.a) and H.finite(r.b), engine .. ': finite')
-        if engine == 'classic' then goto continue end
+        if engine == 'verlet' then goto continue end
         check(r.caught, engine .. ': the lower rope catches the falling one, and both cars hang off it for ' .. fmt(CATCH_HOLD_S) .. ' s')
         if r.caught then
             check(r.apart < 1.5, engine .. ': the two cars, as heavy as each other, hang level (' .. fmt(r.apart) .. ' m apart)')
@@ -740,7 +740,7 @@ test('tank_chain', function()
     -- nothing moved down the line, and the hard stop could not hold a tank (capped as a car's force): the tank's rope
     -- stretched 700%. Now, as classic: other ropes pulling a car back add to what may pull it, and the hard stop takes
     -- up to its acceleration from whatever it slows; at the hard stop the rope drags what it is tied to like a chain.
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
         local tank = H.addVehicle({ pos = vec(0, 8, 0.7), heading = 0.0, driver = true, targetSpeed = 6.0, engine = 4.0,
@@ -780,7 +780,7 @@ test('tank_held_by_ground', function()
     -- Seen in game (5 Dec): a tank pulling a car that was also tied to the ground strolled on, dragging the car, and the
     -- rope to the ground stretched for ever. A car held so (or the end of a line of cars, the last tied to the ground) is
     -- an anchor to the tank's rope's hard stop: the tank is stopped, and every rope stays at its hard stop.
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         for _, line in ipairs({ 1, 3 }) do
             H.reset()
             H.config(engine, { ['Drag.Enabled'] = false })
@@ -834,7 +834,7 @@ test('ropes_share_a_car', function()
     -- holding the car back, and with three or more the car tore free (the ground rope 62% to 320%), and their hard stops
     -- added up on the car (290 m/s²). The ropes on one car are settled together now.
     for _, n in ipairs({ 3, 5 }) do
-        for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        for _, engine in ipairs({ 'verlet', 'xpbd' }) do
             H.reset()
             H.config(engine, { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = false })
             local tank = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 6.0, engine = 4.0, mass = 60000.0, netId = 1 })
@@ -868,7 +868,7 @@ test('car_between_posts', function()
     -- A car tied to two posts on either side, both ropes stretched past their hard stop: it buzzed, then crept to and fro
     -- (each rope read the other's pull of the step before). It sits still.
     for _, sides in ipairs({ { 11.8, 11.8 }, { 12.5, 10.5 } }) do
-        for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        for _, engine in ipairs({ 'verlet', 'xpbd' }) do
             H.reset()
             H.config(engine, { ['Drag.Enabled'] = false })
             local car = H.addVehicle({ pos = vec(0, 0, 0.7), mass = 1500.0, netId = 1 })
@@ -947,7 +947,7 @@ end)
 test('fast_helicopter', function()
     -- A car under a helicopter at 55 m/s: every node was held to 40 m/s, the rope trailed behind, pulled the car back and
     -- down, and read 90% long. No node goes 40 m/s faster than the rope's ends now.
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
         local heli = H.addVehicle({ pos = vec(0, 0, 7.6), mass = 5000, frozen = true, netId = 1 })
@@ -1034,7 +1034,7 @@ end)
 test('folded_rope_on_the_ground', function()
     -- A slack rope folded up on the ground behind a car pulling away at 240 fps: a node between two probed ones, its
     -- neighbours held up off the ground out of their probes' reach, sank 25 cm into it and leapt out, again and again.
-    for _, engine in ipairs({ 'classic', 'xpbd' }) do
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
         local a = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 15, engine = 6.0, netId = 1 })
@@ -1255,7 +1255,9 @@ test('bench', function()
     check(base and base.frames > 10, 'the baseline ran')
 end)
 
--- The classic engine on this branch against another copy of the resource (ROPE_BASE): same world, same numbers.
+-- Classic and Verlet on this branch against another copy of the resource (ROPE_BASE, main): same world, same numbers.
+-- Classic is main's own code, so it must match to the last digit; Verlet's changes are in what this trace does not
+-- touch (rope on rope, the ground's corner cases, the sweep's fixes), so it matches here too.
 test('classic_unchanged', function()
     local base = os.getenv('ROPE_BASE')
     if not base then
@@ -1264,8 +1266,8 @@ test('classic_unchanged', function()
     end
     -- (io.popen runs through cmd.exe on Windows: a Git Bash path /c/... becomes C:/...)
     local function native(path) return (path:gsub('^/(%a)/', '%1:/')) end
-    local function trace(root)
-        local cmd = ('"%s" "%s/tests/trace.lua" "%s"'):format(native(arg[-1]), native(HERE_ROOT), native(root))
+    local function trace(root, engine)
+        local cmd = ('"%s" "%s/tests/trace.lua" "%s" %s'):format(native(arg[-1]), native(HERE_ROOT), native(root), engine)
         if package.config:sub(1, 1) == '\\' then cmd = '"' .. cmd .. '"' end
         local p = io.popen(cmd)
         if not p then return '' end
@@ -1273,9 +1275,31 @@ test('classic_unchanged', function()
         p:close()
         return out
     end
-    local mine, theirs = trace(HERE_ROOT), trace(base)
-    print(('  this branch %d bytes of trace, base %d'):format(#mine, #theirs))
-    check(#mine > 1000 and mine == theirs, 'classic steps every node exactly as before')
+    local theirs = trace(base, 'classic')
+    local classic, verlet = trace(HERE_ROOT, 'classic'), trace(HERE_ROOT, 'verlet')
+    print(('  main %d bytes of trace; this branch: Classic %d, Verlet %d'):format(#theirs, #classic, #verlet))
+    check(#theirs > 1000 and classic == theirs, 'Classic steps every node exactly as main')
+    check(verlet == theirs, 'Verlet steps this trace exactly as main too')
+end)
+
+-- Classic is main's code, loaded apart (client/classic.lua), and the settings page's Verlet tuning never reaches it.
+test('classic_is_mains_code', function()
+    check(Rope.ClassicReady == true, 'main\'s engine files loaded')
+    check(Rope.Classic.UpdateRopePhysics ~= nil and Rope.Classic.UpdateRopePhysics ~= Rope.UpdateRopePhysics,
+        'Classic steps with main\'s own UpdateRopePhysics, not this branch\'s')
+    check(Rope.Classic.ApplyWorldCollision ~= Rope.ApplyWorldCollision and Rope.Classic.TouchRopes ~= Rope.TouchRopes,
+        'and main\'s own collision and rope-on-rope contact')
+    local rope = towCar('classic', 60, nil, 1.0)
+    check(rope.engine == 'classic', 'a rope stepped in Classic says so (' .. tostring(rope.engine) .. ')')
+    -- The same tow with the Verlet tuning turned right down: Classic's pull is main's, so not a digit changes
+    local tuned = { ['Coupling.ElasticPull'] = 0.5, ['Coupling.StiffPull'] = 1.0, ['Coupling.MaxStretch'] = 3.0,
+                    ['Coupling.PullBack'] = false }
+    local _, _, b1, rel1, long1 = towCar('classic', 60, nil, 6.0)
+    local _, _, b2, rel2, long2 = towCar('classic', 60, tuned, 6.0)
+    print(('  Classic tow, as config.lua: longest %s m; with the Verlet tuning turned down: longest %s m'):format(fmt(long1), fmt(long2)))
+    check(long1 == long2 and rel1 == rel2, 'the settings page\'s Verlet tuning does not reach Classic')
+    local _, _, _, _, long3 = towCar('verlet', 60, tuned, 6.0)
+    check(long3 > long1 + 0.5, ('but it does reach Verlet (longest %s m against %s m)'):format(fmt(long3), fmt(long1)))
 end)
 
 -- ============================================================================

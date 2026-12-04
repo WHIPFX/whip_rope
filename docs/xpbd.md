@@ -1,8 +1,12 @@
 # The XPBD rope (Config.Physics.Solver = 'xpbd')
 
-whip_rope has two rope engines. **Classic** (the original) moves the nodes with Verlet steps and pulls them to length
-with repeated passes; how hard a rope pulls on what it is tied to is a separate, tuned model (Coupling.ElasticPull,
-the backstop, the pull back, the snap-back's stored energy). **XPBD** (extended position-based dynamics) solves the
+whip_rope has three rope engines. **Classic** is whip_rope 1.0.2's rope, its own code kept as it was
+(client/classic/, run by client/classic.lua in a table of its own). **Verlet** is the same kind of rope with the
+changes made since (client/physics.lua, collision.lua, contact.lua). Both move the nodes with Verlet steps and pull
+them to length with repeated passes; how hard a rope pulls on what it is tied to is a separate, tuned model
+(Coupling.ElasticPull, the backstop, the pull back, the snap-back's stored energy). Where this page says "classic"
+below, it means that Verlet rope, as this branch had it before the split. **XPBD** (extended position-based dynamics),
+experimental and the default, solves the
 rope itself with real masses and compliances: its weight, its swing, its stretch, a hand on it, a post, a player
 hanging off it. Cars and props are pulled with a force from its stretch, as classic pulls them. Owners pick one in
 /whip → Settings → Rope → Rope engine; each engine's own settings show only while it is picked. Every game uses the

@@ -68,6 +68,8 @@ end
 
 --- Is the XPBD engine the one in use?
 function X.On()
+    -- (client/classic.lua's Rope.Engine: one reading of the setting for all three engines)
+    if Rope.Engine then return Rope.Engine() == 'xpbd' end
     return Config.Physics ~= nil and Config.Physics.Solver == 'xpbd'
 end
 

@@ -17,7 +17,8 @@ props and the map, tow with it and hang off it. Other resources make ropes of th
 - **In the Director.** Cards to make, move and remove ropes, and goals for tying a rope, hanging on one or pulling one
   too far.
 - **Nothing lost.** A player who leaves with ropes out gets them back as items.
-- **Two rope engines.** Classic, or XPBD: the rope and what it is tied to solved together with real masses, so its
+- **Three rope engines.** Classic (whip_rope 1.0.2's rope, exactly), Verlet (the same kind of rope, with its tuning
+  in the settings), or XPBD (experimental): the rope and what it is tied to solved together with real masses, so its
   pull, stretch, snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
 - **Rope looks.** Rope pieces, or a rope drawn with no entities at all: GTA's own rope renderer in whip's look, or
   textured triangles. Pick one in the settings; `/ropebench` compares what each costs.
@@ -59,9 +60,14 @@ While you hold an end, you can walk or jog but not sprint.
 
 **Rope engine** (`Config.Physics.Solver`) picks how ropes are worked out:
 
-- **Classic** (the default): the nodes are pulled to length by repeated passes, and how hard the rope pulls a car is
-  a separate tuned model (`Config.Coupling`: a spring curve, a backstop, a pull back, a snap-back).
-- **XPBD**: the rope and the cars and props it is tied to are solved together with their real masses
+- **Classic**: whip_rope 1.0.2's rope, exactly, its own code kept as it was (`client/classic/`, loaded by
+  `client/classic.lua`). The nodes are pulled to length by repeated passes, and how hard the rope pulls a car is a
+  separate tuned model (`Config.Coupling`: a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has
+  it: the settings page's tuning is Verlet's and does not reach it.
+- **Verlet**: the same kind of rope, with the changes made since (the ground and walls, ropes against ropes, its
+  passes, air and pull tuning on the settings page).
+- **XPBD (Experimental)**, the default: the rope and the cars and props it is tied to are solved together with their
+  real masses
   (`Config.Xpbd`). The pull on a car, the hard stop, the snap when it is let go, a hanging player's weight and the
   rope's tension all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope leaves
   the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the stiffer rope.

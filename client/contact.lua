@@ -318,6 +318,7 @@ function Rope.ContactCrossings() return CROSSINGS, NCROSS end
 
 --- Do ropes take each other's weight (Config.RopeContact.Carry, with contact on)?
 function Rope.Carrying()
+    if Rope.UseClassic() then return Rope.Classic.Carrying() end   -- (Classic: main's own, client/classic.lua)
     local cfg = Config.RopeContact
     return cfg ~= nil and cfg.Enabled == true and cfg.Carry == true
 end
@@ -746,6 +747,7 @@ end
 
 --- Every rope that is stepping, against every other near it, once it has taken its step. `dt`: the step's length.
 function Rope.TouchRopes(ropes, dt)
+    if Rope.UseClassic() then return Rope.Classic.TouchRopes(ropes, dt) end   -- (Classic: main's own)
     Rope.TouchFind(ropes, dt)
     Rope.TouchPairs(true)
     Rope.TouchDone()
@@ -767,6 +769,7 @@ end
 --- near another are pulled to length a pass at a time, all of them held apart after every pass, so none can drag
 --- another through. `report(key, what, err)` is told of a part that fails.
 function Rope.StepTogether(ropes, dt, report)
+    if Rope.UseClassic() then return Rope.Classic.StepTogether(ropes, dt, report) end   -- (Classic: main's own)
     local live = {}
     for key, rope in pairs(ropes) do
         if rope.simulated ~= false and not rope.resting then

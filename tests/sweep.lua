@@ -556,7 +556,7 @@ scenario('hang_tow', function(engine)
     ctx.ropes[1] = r
     local mid = math.floor(#r.nodes / 2)
     Rope.HangingPlayers[42] = { serverRopeId = r.serverRopeId, nodeIndex = mid }
-    if engine == 'classic' then Rope.SetHangingNodeMass(r.nodes[mid]) end
+    if engine == 'verlet' then Rope.SetHangingNodeMass(r.nodes[mid]) end
     ctx.each = function(t) if t > 6 then H.entity(a).targetSpeed = 20 end end
     run(ctx, 12)
     ctx.expect = { stretchEnd = 0.6, accel = 80 }
@@ -591,7 +591,7 @@ local function wanted(name)
 end
 for _, sc in ipairs(S) do
     if wanted(sc.name) then
-        for _, engine in ipairs({ 'classic', 'xpbd' }) do
+        for _, engine in ipairs({ 'verlet', 'xpbd' }) do
             local ok, ctx = pcall(sc.fn, engine)
             if not ok then
                 print(('%-22s %-7s ERROR %s'):format(sc.name, engine, tostring(ctx)))

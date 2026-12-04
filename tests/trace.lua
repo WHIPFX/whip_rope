@@ -1,9 +1,10 @@
--- Prints every node of a few classic-engine runs, to the last digit, for tests/run.lua's classic_unchanged.
--- lua54 tests/trace.lua <resource dir>
+-- Prints every node of a few runs of a Verlet-kind engine, to the last digit, for tests/run.lua's classic_unchanged.
+-- lua54 tests/trace.lua <resource dir> [classic|verlet]   (a copy of main has one engine and runs it whichever is named)
 package.path = (arg[0]:gsub('[\\/][^\\/]*$', '')) .. '/?.lua;' .. package.path
 local H = require('harness')
 local vec = H.vec
 H.load(arg[1])
+local ENGINE = arg[2] or 'classic'
 
 local function dump(rope)
     local out = {}
@@ -13,9 +14,9 @@ local function dump(rope)
     return table.concat(out, '|')
 end
 
--- A tow, a rope between posts with a player hanging on it, and a rope dragged along the ground, all classic
+-- A tow, a rope between posts with a player hanging on it, and a rope dragged along the ground, all in ENGINE
 H.reset()
-H.config('classic')
+H.config(ENGINE)
 local a = H.addVehicle({ pos = vec(0, -10, 0.7), heading = math.pi, driver = true, targetSpeed = 10.0, engine = 4.0, netId = 1 })
 local b = H.addVehicle({ pos = vec(0, -3, 0.7), heading = math.pi, netId = 2 })
 local tow = H.rope({ origin = { vehicle = a, offset = vec(0, -2.2, 0) }, tail = { vehicle = b, offset = vec(0, 2.2, 0) } })

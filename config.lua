@@ -97,13 +97,16 @@ Config.Rope.SegmentLength = Config.Rope.Length / (Config.Rope.SegmentCount - 1)
 
 Config.Physics = {
     -- The rope engine (also on the settings page, /whip → Settings → Rope → Rope engine):
-    --   'classic'  the original: the nodes pulled to length by ConstraintIterations passes, and the pull on what the
-    --              rope is tied to worked out by Config.Coupling's tuned model
-    --   'xpbd'     extended position-based dynamics: the rope and what it is tied to solved together with real
-    --              masses; the pull, the stretch limit, the snap-back and the tension all come from the solve
-    --              (Config.Xpbd, docs/xpbd.md)
+    --   'classic'  main's rope, exactly (whip_rope 1.0.2's own code: client/classic/, loaded by client/classic.lua).
+    --              The nodes pulled to length by passes, the pull on what the rope is tied to by Config.Coupling's
+    --              tuned model.
+    --   'verlet'   the same kind of rope, with what this branch changed since: ConstraintIterations, Damping and
+    --              Config.Coupling are its tuning on the settings page
+    --   'xpbd'     experimental. Extended position-based dynamics: the rope and what it is tied to solved together
+    --              with real masses; the pull, the stretch limit, the snap-back and the tension all come from the
+    --              solve (Config.Xpbd, docs/xpbd.md)
     -- Every game uses the server's choice, and a rope already out switches over where it is.
-    Solver = 'classic',
+    Solver = 'xpbd',
 
     -- The most physics steps a second. 0: one every frame. A cap (120, say) saves a little on a very fast PC.
     MaxFps = 0,
