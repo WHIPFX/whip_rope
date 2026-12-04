@@ -2,23 +2,15 @@
     whip_rope — THE SERVER'S RECORD OF EVERY ROPE
 
     The server never simulates a rope: it keeps each one's two ends and who hangs off it, checks what
-    players ask to do with them, and tells every game. Shared by server/item.lua and server/main.lua
-    through the one `Ropes` table.
+    players ask to do with them, and tells every game. Shared through the `Ropes` table.
 
-    A rope:   { id, owner (server id), ownerCharId, createdAt, originPosition = {x,y,z} (where it was
-                made), origin = END, tail = END, coiling = source|nil,
-                nodes, link (its node count and link length, set as it is made: every game builds it from
-                these, and a change to Config.Rope later never resizes it), byResource? (a resource's:
-                server/api.lua, it stays when its owner leaves and goes when that resource stops), opts?
-                (server/api.lua: locked, noTake, noHang, look, collide, heldAt, watch) }
-    An END:   { type = 'held', heldBy } | { type = 'free', at? = {x,y,z} (where it was let go: Ropes.loose) }
-              | { type = 'fixed', pos = {x,y,z}, tied? (to the map) }
-              | { type = 'vehicle', netId, offset = {x,y,z}, edge? ('front' | 'back': at its nose or tail, worked out
-                from its model on every game, in place of offset), vehicleId? (whip's id for it, when it is a whip car) }
-              | { type = 'vehicle', netId = 0, model, worldPos, point, offset, localTo } (a car only one
-                player's game has, a whip_scenes scene's: found again there by model where it was tied)
-              | { type = 'object', netId (0: a map prop), model, worldPos, offset, point, still? (a map prop
-                that stays an anchor: never woken and dragged), mass? (kg: what it really weighs, server/api.lua) }
+    A rope:   { id, owner (server id), ownerCharId, createdAt, originPosition = {x,y,z} (where it was made),
+                origin = END, tail = END, coiling = source|nil, nodes, link (fixed as it is made), byResource?,
+                opts? (server/api.lua: locked, noTake, noHang, look, collide, heldAt, watch) }
+    An END:   { type = 'held', heldBy } | { type = 'free', at? = {x,y,z} } | { type = 'fixed', pos = {x,y,z}, tied? }
+              | { type = 'vehicle', netId, offset = {x,y,z}, edge? ('front' | 'back', in place of offset), vehicleId? }
+              | { type = 'vehicle', netId = 0, model, worldPos, point, offset, localTo } (a car only one game has)
+              | { type = 'object', netId (0: a map prop), model, worldPos, offset, point, still? (never dragged), mass? }
 ]]
 
 Ropes = {
@@ -32,7 +24,7 @@ function Ropes.debug(...)
     if Config.Debug then print('[whip_rope]', ...) end
 end
 
---- A locked rope is its resource's to move: nobody grabs, ties, puts down, coils or hangs off it (server/api.lua).
+--- A locked rope is moved only by its resource (server/api.lua).
 function Ropes.locked(rope)
     return rope.opts ~= nil and rope.opts.locked == true
 end
@@ -57,9 +49,7 @@ end
 -- WHO HAS WHAT
 -- ============================================================================
 
---- The rope end this player holds: rope, 'origin' | 'tail' — or nil. Their hands are full with any. `unlocked`: only
---- a rope's they may handle, not a locked one's (a resource's, as a pump's hose: its end is that resource's thing in
---- the hand, moved only by it; client/state.lua MyHeld says the same). Death lets go of that one, and coils it.
+--- The rope end this player holds: rope, 'origin' | 'tail', or nil. `unlocked`: skip locked ropes.
 function Ropes.heldBy(source, unlocked)
     for _, rope in pairs(Ropes.all) do
         if not (unlocked and Ropes.locked(rope)) then
@@ -70,7 +60,7 @@ function Ropes.heldBy(source, unlocked)
     return nil
 end
 
---- The ropes a player has out (a resource's rope is not one of them: Config.Rope.MaxRopes counts the item's).
+--- How many item ropes a player has out (for Config.Rope.MaxRopes).
 function Ropes.countOf(source)
     local n = 0
     for _, rope in pairs(Ropes.all) do
@@ -83,9 +73,7 @@ end
 -- WHERE A ROPE IS, AS FAR AS THE SERVER KNOWS
 -- ============================================================================
 
---- Where an end is held, put down or tied, or where a loose one was let go (`at`); nil when the server does not know
---- (a loose end with no `at`, or one on a car only one game has: only the games simulating it know). A tied end is
---- the tie point itself, not the entity's middle (the back of a bus is metres from it).
+--- Where an end is (a tied end's tie point, a loose end's `at`), or nil when the server can't know.
 function Ropes.endPos(e)
     if e.type == 'fixed' and e.pos then
         return vector3(e.pos.x, e.pos.y, e.pos.z)
@@ -99,7 +87,7 @@ function Ropes.endPos(e)
     elseif e.type == 'vehicle' or (e.type == 'object' and (e.netId or 0) > 0) then
         local entity = NetworkGetEntityFromNetworkId(e.netId)
         if entity and entity ~= 0 and DoesEntityExist(entity) then
-            -- The offset turned by the heading (a car's pitch and roll left out: centimetres)
+            -- The offset turned by the heading only (pitch and roll left out)
             local c = GetEntityCoords(entity)
             local o = e.offset or { x = 0.0, y = 0.0, z = 0.0 }
             local h = math.rad(GetEntityHeading(entity))
@@ -113,16 +101,13 @@ function Ropes.endPos(e)
     return nil
 end
 
---- An end let go: loose, keeping where it was (`at`), so a rope with both ends loose can still be found, picked up and
---- built by games that come near it later. `at`: that spot if the caller knows it better (a car's last seen place),
---- else where the end was (Ropes.endPos), else where it was tied.
+--- An end let go: loose, keeping where it was so the rope can still be found. `at`: a better spot, if known.
 function Ropes.loose(e, at)
     local p = at or (e and (Ropes.endPos(e) or e.point or e.worldPos))
     return { type = 'free', at = p and wire(p) or nil }
 end
 
---- Is the player within reach of this rope? Measured from its ends (a rope is never longer than
---- its length from either), with room for ping and a slack rope.
+--- Is the player within reach of this rope? Measured from its ends, with room for ping.
 function Ropes.near(source, rope, slack)
     local me = Ropes.pedPos(source)
     if not me then return false end
@@ -135,7 +120,7 @@ function Ropes.near(source, rope, slack)
             if #(me - p) <= reach then return true end
         end
     end
-    -- Neither end anywhere the server knows (both loose, with no spot kept): where it was made, or its owner
+    -- Neither end known: from where it was made, or its owner
     if not any then
         local o = rope.originPosition
         if o and #(me - vector3(o.x, o.y, o.z)) <= reach + 50.0 then return true end
@@ -157,8 +142,7 @@ function Ropes.payload(rope)
         originPosition = rope.originPosition,
         origin = rope.origin,
         tail = rope.tail,
-        -- Its own node count and link length (every rope's, as it was made), and a resource's rope's tag and how it
-        -- behaves (server/api.lua)
+        -- Its size as made, and a resource's rope's tag and options (server/api.lua)
         nodes = rope.nodes,
         link = rope.link,
         kind = rope.kind,
@@ -173,8 +157,7 @@ end
 
 local listeners = {}
 
---- fn(what, rope, source) on every change: 'ends' (an end changed), 'hang' / 'unhang' (source began or stopped hanging
---- off it), 'stretched' (pulled past its watch, believed: server/api.lua), 'removed'.
+--- fn(what, rope, source) on every change: 'ends', 'hang', 'unhang', 'stretched' (past its watch) or 'removed'.
 function Ropes.onChange(fn) listeners[#listeners + 1] = fn end
 
 --- Tell every listener. One that fails is printed; the rest still hear it.
@@ -185,8 +168,7 @@ function Ropes.changed(what, rope, source)
     end
 end
 
---- One end, or both, changed: every game, and who keeps what it pulls (server/keep.lua). `by`: the player who did it,
---- when one did (the listeners hear who).
+--- One end or both changed: tell every game, the keepers (server/keep.lua) and the listeners. `by`: who did it.
 function Ropes.sendEnds(rope, origin, tail, by)
     TriggerClientEvent('whip_rope:ends', -1, rope.id, {
         origin = origin and rope.origin or nil,
@@ -208,8 +190,7 @@ end
 -- CHANGES EVERY PATH SHARES
 -- ============================================================================
 
---- Having put one end somewhere, the player takes the other when it is lying loose (as their game
---- did already). Answers whether they did.
+--- Having put one end somewhere, the player takes the other if it is loose (as their game did). Answers if they did.
 function Ropes.takeOtherIfLoose(rope, which, source)
     local other = which == 'origin' and 'tail' or 'origin'
     if rope[other].type == 'free' and not Ropes.heldBy(source) and not Ropes.hanging[source] then
@@ -219,8 +200,8 @@ function Ropes.takeOtherIfLoose(rope, which, source)
     return false
 end
 
---- Down off any rope they hang from. `notThem`: they let go themselves, so their own game is not told
---- (it already knows, and a late echo would tear down a hang they have since taken again).
+--- Down off any rope they hang from. `notThem`: they let go themselves, so their game is not told (a late echo would
+--- end a newer hang).
 function Ropes.unhang(source, notThem)
     local hang = Ropes.hanging[source]
     if not hang then return false end
@@ -237,8 +218,7 @@ function Ropes.unhang(source, notThem)
     return true
 end
 
---- Let go of whatever rope end they hold (it hangs loose where it is). Not a locked rope's: its resource lets go
---- its own way (a pump's nozzle drops), and whip_rope never moves it behind its back.
+--- Let go of the rope end they hold (loose where it is); never a locked rope's, which its resource moves.
 function Ropes.letGo(source)
     local rope, which = Ropes.heldBy(source, true)
     if not rope then return false end
@@ -248,11 +228,7 @@ function Ropes.letGo(source)
     return true
 end
 
---- A rope gone, everywhere. Whoever hung off it is let down by their own game as the rope goes.
----
---- A resource's rope taken away by whip_rope itself (`why`: an admin's /clearropes) tells that resource:
---- whip_rope:ropeRemoved (id, resource, why), a server event, so it stops moving a rope that is not there. Its own
---- RemoveRope, or its stopping, says nothing (it knows).
+--- A rope gone, everywhere. With `why`, a resource's rope also tells its resource (whip_rope:ropeRemoved).
 function Ropes.remove(ropeId, why)
     local rope = Ropes.all[ropeId]
     if not rope then return false end
@@ -268,7 +244,7 @@ function Ropes.remove(ropeId, why)
 end
 
 -- ============================================================================
--- ROPES OWED BACK (kept on disk, in the resource's KVP, so a restart does not lose them)
+-- ROPES OWED BACK (kept in the resource's KVP, so they survive a restart)
 -- ============================================================================
 
 local OWED_KVP = 'owed'
@@ -306,9 +282,8 @@ function Ropes.takeOwed(charId)
     return n
 end
 
---- A player leaving (logout, disconnect): down off ropes, ends let go, ends tied to cars only their game had
---- loose, their ropes gone — and owed back to the character when Config.Item.GiveBackOnLogout says so. Safe
---- to run twice (both paths call it).
+--- A player leaving: off any rope, ends let go, ends on their local cars loose, their ropes gone (owed back with
+--- Config.Item.GiveBackOnLogout). Safe to run twice.
 function Ropes.playerGone(source)
     Ropes.unhang(source)
     Ropes.letGo(source)
@@ -320,7 +295,7 @@ function Ropes.playerGone(source)
     end
     local mine = {}
     for id, rope in pairs(Ropes.all) do
-        -- (A resource's rope is that resource's, not the player's it was made for: it says when it goes, server/api.lua)
+        -- (a resource's rope stays: its resource removes it)
         if rope.owner == source and not rope.byResource then mine[#mine + 1] = id end
     end
     for _, id in ipairs(mine) do

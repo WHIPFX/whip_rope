@@ -1,19 +1,8 @@
 --[[
-    whip_rope — /ropebench (developer mode): what each rope look costs on this game
-
-    /ropebench [ropes = 10] [seconds = 4]
-
-    Hangs that many test ropes across the view in front of you and draws them in every look in turn (the rope pieces,
-    GTA's rope in whip's look, GTA's rope, drawn triangles, the balls), each swinging so every look has new points to
-    draw every frame, then prints a table in F8:
-
-      script     the time this resource spends drawing them, a frame (timed as /whipcost times it: the network clock,
-                 whole milliseconds summed over hundreds of frames). What the look costs in Lua and its natives.
-      frame      the game's own frame time while they were up, against the same seconds with nothing drawn: everything,
-                 the game keeping and drawing entities too. Noisier, but the only place an entity's own cost shows.
-
-    The test ropes are this game's alone (no server, no sync, not in Rope.System.ropes) and gone when it ends. Stand
-    still and keep the view steady while it runs: the frame time is the whole game's.
+    /ropebench [ropes = 10] [seconds = 4] (developer mode): what each rope look costs. Draws swinging test ropes
+    (local only) across the view in every look in turn, then prints a table in F8: 'script' is this resource's draw
+    time a frame; 'frame' the whole game's frame time against the same seconds with nothing drawn (noisier, but the
+    only place an entity's cost shows). Stand still and keep the view steady while it runs.
 ]]
 
 Rope.Bench = {}
@@ -117,7 +106,7 @@ local function report(rows, base, count, seconds)
     print('script: this resource\'s time drawing them, a frame. frame: the whole game\'s frame time (noisier).')
 end
 
---- Run the bench in a thread of its own. `done(rows, base)` is told when it finishes (tests read it).
+--- Run the bench in its own thread; `done(rows, base)` is called when it finishes.
 function Rope.Bench.Run(count, seconds, done)
     if running then return false end
     running = true
@@ -145,7 +134,7 @@ function Rope.Bench.Run(count, seconds, done)
     return true
 end
 
--- /ropebench [ropes] [seconds], developer mode only (whip_core decides)
+-- /ropebench [ropes] [seconds], developer mode only
 RegisterCommand('ropebench', function(_, args)
     if Whip.core:HasDevTools() ~= true then
         Rope.Util.Notify('That command needs developer mode on (/w)', 'error')

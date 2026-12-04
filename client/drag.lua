@@ -1,23 +1,10 @@
 --[[
     whip_rope — A HELD END, PULLED: DRAGGED ALONG, OR OUT OF YOUR HANDS
 
-    Every rope end this player holds is looked at with the hold loop (client/ui.lua, Rope.CheckHeldEnds), a resource's
-    locked rope too (a pump's hose):
-
-      DRAGGED ALONG (Config.Drag). The other end is tied to a car or a prop going away from you faster than
-        Drag.MinSpeed, and the rope is stretched past its easy stretch (Coupling.ElasticStretch): you fall and are
-        pulled along behind it for Drag.Seconds, then let go — at once if you die. Only your own game moves you.
-
-      OUT OF YOUR HANDS. Not that (you walked off from a post, or a car is creeping): a metre past the easy stretch,
-        it leaves your hands. A rope of whip_rope's own only: it stretched without end, and sprang back at hundreds of
-        metres a second when let go. A resource's rope stretches as far as its own rules let it.
-
-    LETTING GO: a rope of whip_rope's own drops its end (as letting go by hand does). A resource's rope is the
-    resource's to let go its own way: whip_rope:pulledFromHand (serverRopeId, which, resource) on this game.
-
-    THE XPBD ENGINE (Config.Physics.Solver = 'xpbd') knows the rope's real pull at the hand, so both are judged by it
-    instead of by the stretch: the hand pulls with at most Xpbd.Grip (client/xpbd.lua), and held at that grip for
-    GRIP_DRAG_S the player is dragged (the other end going away as above), for GRIP_LET_GO_S it leaves their hands.
+    Every end this player holds, from the hold loop (client/ui.lua). Strained while the car or prop at the other end
+    goes away faster than Drag.MinSpeed: the player is dragged for Drag.Seconds. Strained harder: a rope of
+    whip_rope's own leaves the hand. Strain is the stretch past Coupling.ElasticStretch, or under XPBD the time at
+    Xpbd.Grip. A resource's rope is let go with whip_rope:pulledFromHand (serverRopeId, which, resource) on this game.
 ]]
 
 local GRIP_DRAG_S = 0.25     -- s at the grip before a car going away drags the player (XPBD)

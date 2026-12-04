@@ -1,9 +1,6 @@
--- whip_rope — THE SWEEP: some 25 scenarios, each in both engines, looking for what breaks (tows at speed, stop and go,
--- yanks, tanks and bikes, tugs of war, posts, cranes, cliffs, a helicopter, teleports, things deleted mid-tow, hands,
--- rings, cars between posts, twenty ropes, frame rates 15-240 and jittering, short and long ropes, substeps, ropes on
--- ropes, snapping, another player's car, a player hanging on a tow). For each: how far it stretches (most, and at the
--- end), its tension, its whip (nodes against its ends' speed), kicks (a body's change in speed a frame), and cost.
--- Flags what looks wrong. Not a pass or fail: tests/run.lua holds what it found (5 Dec) as tests.
+-- whip_rope sweep: some 25 scenarios in both engines, looking for what breaks. For each: how far it stretches (most,
+-- and at the end), its tension, its whip (nodes against its ends' speed), kicks (a body's change in speed a frame) and
+-- cost, flagging what looks wrong. Not a pass or fail.
 -- lua54 tests/sweep.lua [filter]   (from the whip_rope folder; filter: Lua patterns, comma-separated, on the names;
 -- ROPE_LOAD=<another copy> to sweep that one)
 package.path = 'tests/?.lua;' .. package.path
@@ -13,7 +10,7 @@ H.load(os.getenv('ROPE_LOAD'))
 local W = H.world
 local filter = arg[1]
 
--- 16 nodes on a 6 m rope, 6 XPBD substeps (a server's settings at the time)
+-- 16 nodes on a 6 m rope, 6 XPBD substeps
 local COUNT, LINK = 16, 0.4
 local BASE = { ['Drag.Enabled'] = false, ['Xpbd.Substeps'] = 6 }
 
@@ -485,7 +482,7 @@ for _, n in ipairs({ 4, 63 }) do
     end)
 end
 
--- 18. Substeps: 1 and 12, on a tow and a crane
+-- 18. Substeps: 1 to 4 and 12, on a tow and a crane
 for _, sub in ipairs({ 1, 2, 3, 4, 12 }) do
     scenario('substeps_' .. sub, function(engine)
         local ctx = setup(engine, { ['Xpbd.Substeps'] = sub })

@@ -1,15 +1,12 @@
 --[[
-    whip_rope — WHAT THE SERVER SAYS, AND KEEPING EVERY GAME'S ROPE ALIKE
-
-    The server keeps each rope's two ends and who hangs off it; every game near a rope simulates it
-    itself from those. A rope is built on this game only while one of its ends is held, tied or put
-    down somewhere this game has (in scope), and dropped when none is any more; a list from the
-    server every few seconds catches what came into scope since.
+    What the server says, and keeping every game's rope alike. The server keeps each rope's ends and who hangs off
+    it; every game near a rope simulates it itself. A rope is built here only while one of its ends is held, tied or
+    put down in scope, and dropped when none is; the server's list every few seconds catches what came into scope.
 ]]
 
 local DebugPrint = Rope.Util.DebugPrint
 
--- A rope put down or tied to a map prop this far away is not built here
+-- m: a rope put down or tied to a map prop further away is not built here
 local KEEP_RANGE = 300.0
 
 -- ============================================================================
@@ -29,8 +26,8 @@ local function nearHere(p)
     return #(GetEntityCoords(PlayerPedId()) - vector3(p.x + 0.0, p.y + 0.0, p.z + 0.0)) < KEEP_RANGE
 end
 
--- Is this end (as the server sends it) held, tied, put down or let go somewhere this game has?
--- 'yes', 'no', or 'loose' (it is not anchored anywhere, and nobody knows where it lies)
+-- Is this end (as the server sends it) somewhere this game has? 'yes', 'no', or 'loose' (not anchored, and
+-- nobody knows where it lies)
 local function endHere(e)
     local t = type(e) == 'table' and e.type or 'free'
     if t == 'free' then
@@ -40,7 +37,7 @@ local function endHere(e)
     if t == 'held' then return Rope.PedOf(tonumber(e.heldBy)) and 'yes' or 'no' end
     if t == 'fixed' then return nearHere(e.pos) and 'yes' or 'no' end
     if t == 'vehicle' then
-        -- A car only one game has (a scene's): on that game, wherever it has gone; on no other
+        -- A car only one game has: there wherever it has gone, nowhere else
         if (tonumber(e.netId) or 0) <= 0 then return tonumber(e.localTo) == Rope.MyServerId() and 'yes' or 'no' end
         return netEntityHere(e.netId) and 'yes' or 'no'
     end
@@ -51,8 +48,8 @@ local function endHere(e)
     return 'loose'
 end
 
---- Should this game have the rope? Either end anchored here; or, with neither end anchored at all,
---- its owner here, or where it was made near.
+--- Should this game have the rope? Either end anchored here; or, with neither anchored, its owner or where it was
+--- made near.
 local function ropeHere(origin, tail, owner, madeAt)
     local a, b = endHere(origin), endHere(tail)
     if a == 'yes' or b == 'yes' then return true end
@@ -94,8 +91,8 @@ end
 local lastSyncRequest = 0
 local SYNC_COOLDOWN = 3000
 
---- Ask the server for every rope. `restarted`: this game's whip_rope has just started over, so a hang
---- the server still has for us is gone (only then: asking mid-hang must not drop us off the rope).
+--- Ask the server for every rope. `restarted`: whip_rope just started over here, so any hang the server still
+--- has for us is dropped.
 function Rope.RequestRopeSync(reason, restarted)
     local now = GetGameTimer()
     if now - lastSyncRequest < SYNC_COOLDOWN and not restarted then return false end
@@ -105,9 +102,8 @@ function Rope.RequestRopeSync(reason, restarted)
     return true
 end
 
--- In the world: on our start (a restart mid-session), and whenever a character loads or spawns. On our start only with a
--- character already in the world: joining, the character loading asks, and asking before that is refused (no player
--- session).
+-- Asked on our start (only with a character already loaded: the server refuses before that), and whenever a
+-- character loads or spawns
 CreateThread(function()
     while not NetworkIsPlayerActive(PlayerId()) do Wait(500) end
     Wait(2000)
@@ -134,7 +130,7 @@ RegisterNetEvent('whip_rope:despawned', function(serverRopeId)
     Rope.DeleteRope(serverRopeId)
 end)
 
--- An end (or both) changed: everyone is told, the game that did it too (the same change again)
+-- An end (or both) changed: sent to every game, the one that did it too
 RegisterNetEvent('whip_rope:ends', function(serverRopeId, ends)
     if type(ends) ~= 'table' then return end
     local rope = Rope.System.ropes[serverRopeId]
@@ -149,8 +145,7 @@ RegisterNetEvent('whip_rope:ends', function(serverRopeId, ends)
     if ends.tail then Rope.ApplyEnd(rope, 'tail', ends.tail) end
 end)
 
--- The server refused something this game already did: the rope as it really is. (whip has shown the
--- reason, if any.)
+-- The server refused something this game already did: the rope as it really is
 RegisterNetEvent('whip_rope:correction', function(data)
     if type(data) ~= 'table' then return end
     local rope = Rope.System.ropes[data.serverRopeId]
@@ -160,7 +155,7 @@ RegisterNetEvent('whip_rope:correction', function(data)
     DebugPrint('rope', data.serverRopeId, 'put back as the server has it')
 end)
 
--- A resource's rope's rules changed (server/api.lua SetRopeRules): who may pick it up and hang off it, its watch
+-- A resource's rope's rules changed (SetRopeRules)
 RegisterNetEvent('whip_rope:opts', function(serverRopeId, opts)
     local rope = Rope.System.ropes[serverRopeId]
     if rope and type(opts) == 'table' then rope.opts = opts end
@@ -188,12 +183,12 @@ RegisterNetEvent('whip_rope:hung', function(serverId, serverRopeId, nodeIndex)
     Rope.EnsureClone(serverId)
 end)
 
--- Someone let go (for us: the server ended our hang — a refusal, a death)
+-- Someone let go (or the server ended our hang)
 RegisterNetEvent('whip_rope:unhung', function(serverId)
     Rope.ForgetHanging(tonumber(serverId))
 end)
 
--- We were shot while hanging (every other game is told whip_rope:unhung): off the rope, limp
+-- We were shot while hanging: off the rope, limp
 RegisterNetEvent('whip_rope:shotOff', function(x, y, z)
     x, y, z = tonumber(x), tonumber(y), tonumber(z)
     if not x or not y or not z then return end
@@ -203,8 +198,8 @@ end)
 -- ============================================================================
 -- KEEPING EVERY GAME'S ROPE ALIKE
 -- ============================================================================
--- The game that put a rope out sends where a few nodes that matter are — those someone hangs from, a
--- loose end swinging fast — and every other game eases its own toward them.
+-- The rope's owner sends a few nodes that matter (where someone hangs, a loose end swinging fast), and every
+-- other game eases its own toward them.
 
 CreateThread(function()
     while true do
@@ -245,7 +240,7 @@ RegisterNetEvent('whip_rope:drift', function(serverRopeId, owner, nodes)
     if not Config.Sync.DriftEnabled or owner == Rope.MyServerId() or type(nodes) ~= 'table' then return end
     local rope = Rope.System.ropes[serverRopeId]
     if not rope or rope.simulated == false then return end
-    Rope.WakeRope(rope)   -- moving on the game that sent it: stepped here again too (a rope at rest: client/main.lua)
+    Rope.WakeRope(rope)   -- moving on the sender's game, so stepped here too
     local lerp = Config.Sync.DriftLerp or 0.25
     for _, entry in ipairs(nodes) do
         local node = type(entry) == 'table' and rope.nodes[entry.i]
@@ -283,7 +278,7 @@ RegisterNetEvent('whip_rope:list', function(list)
     local maxId = tonumber(list.maxId) or 0
     local gone = {}
     for ropeKey, rope in pairs(Rope.System.ropes) do
-        -- Gone from the server (a rope made after the list was may not be on it yet), or nowhere near
+        -- Gone from the server (a rope newer than the list is not on it yet), or nowhere near
         if (ropeKey <= maxId and not known[ropeKey]) or not keepRope(rope) then
             gone[#gone + 1] = ropeKey
         end

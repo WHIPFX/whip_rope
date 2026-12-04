@@ -1,21 +1,13 @@
 --[[
     whip_rope — WHO KEEPS WHAT A ROPE PULLS (client/keep.lua takes it on the keeper's game)
 
-    Every car and prop is moved by one game: its network owner. A KEEPER is named for each car or networked prop
-    a rope pulls (Config.Keep):
-      pulled by a car someone drives        that driver
-      pulled by a hand                      that hand (a driver beats a hand: a hand cannot pull what a car does)
-      down a tow train (a car pulling a torn pump pulling a nozzle on the ground)   the train's keeper
-    A car someone drives is its driver's and is never kept, so two driven cars on one rope each keep their own.
-    A car a Director take drives (a recorded drive: whip_core's GetVehicleDriver) is driven the same way, by the game
-    the take plays on. whip_core keeps it on that game, and a hand taking it would fight that every two seconds. That
-    game is told which cars a take drives there ('whip_rope:driven'): the rope never pulls them, as the recording moves
-    them.
-    A map prop has no network id and nobody can keep it. The first keeper stays while it is still one, so two
-    pullers never take turns.
+    Each car or networked prop a rope pulls gets a KEEPER, the game that moves it (Config.Keep): the driver of a car
+    pulling it, else the hand pulling it; down a tow train, the train's keeper. A driven car is never kept. A car a
+    Director take drives counts as driven by the game the take plays on, which is told ('whip_rope:driven') so the
+    rope never pulls it. A keeper stays while it still qualifies, so two pullers never take turns.
 
-    Worked out whenever an end changes (Ropes.sendEnds, Ropes.remove) and once a second while any rope or keeper
-    is out (drivers get in and out). Each keeper's game is sent its whole list, only when it changes.
+    Worked out whenever an end changes and once a second while anything is out; each keeper's game is sent its
+    whole list when it changes.
 ]]
 
 Keepers = {
@@ -27,8 +19,7 @@ Keepers = {
 
 local HAND, DRIVER = 1, 2   -- who wins when two would keep one thing
 
---- The player whose game drives this car, or nil, and how: 'seat' (at its wheel) or 'take' (a Director take, a
---- recorded drive, played on their game).
+--- The player whose game drives this car, or nil, and how: 'seat' (at its wheel) or 'take' (a Director take).
 local function driverOf(netId)
     local veh = NetworkGetEntityFromNetworkId(netId)
     if not veh or veh == 0 or not DoesEntityExist(veh) then return nil end
@@ -153,12 +144,10 @@ end
 -- ============================================================================
 -- HOW LATE EACH SEES THE OTHER (a rope whose two ends two games move)
 -- ============================================================================
--- Two driven cars on one rope (or a thing kept by one player and pulled by another) are each moved by their own
--- game, which sees the other one as it was: about the two players' pings ago (to the server and on), plus a
--- little for GTA's own sending. Each of those games is told, per rope, so its pull can allow for it
--- (client/physics.lua's pullPoint).
+-- Each of the two games sees the other end late, by about the two pings' average plus GTA's sending. Each is told
+-- that lag per rope, so its pull allows for it (client/physics.lua's pullPoint).
 
-local SEND_MS = 0.05     -- s: GTA sends a moving car on every few frames, so half that again on top
+local SEND_MS = 0.05     -- s: added for GTA sending a moving car only every few frames
 local LAG_STEP = 0.02    -- s: a change smaller than this is not worth sending
 
 Keepers.lagSent = {}     -- [server id] = { [ropeId] = s }: what their game was last told
@@ -217,8 +206,7 @@ function Keepers.sendLags()
     end
 end
 
---- One game's word on where it sees the far end of the ropes two games move (client/keep.lua), passed on to the
---- other game moving each: only for a rope the sender is one of the two movers of.
+--- Where one game sees the far end of the ropes two games move (client/keep.lua), passed on to the other mover.
 function Keepers.onSpan(source, _, batch)
     local out = {}   -- [server id] = { { r, x, y, z }, ... }
     for _, e in ipairs(batch) do
@@ -254,18 +242,14 @@ end
 -- ============================================================================
 -- NOBODY LEFT WITHOUT THE WHEEL
 -- ============================================================================
--- A keeper's game locks what it keeps so GTA won't hand it on (client/keep.lua). The lock is on the car, not on the
--- game: it goes with the car when FiveM moves it anyway (its owner left, changed worlds at the character screen, or
--- went quiet), and the game holding it then has no idea. Nobody else gets control of it again: a player at its wheel
--- sits in a car that takes no notice of them, and a keeper's game asks for it forever, so its rope holds the other
--- end to it like a post, while its owner drives it fine. So every car or prop a rope has had kept is watched:
--- whoever should have it (the player at its wheel, else its keeper) and still doesn't after STUCK_MS has its owner's
--- game told to lift the lock ('whip_rope:letGo'), again every REMIND_MS. GTA hands a car to its driver, and a keeper
--- gets what it asks for, within a second or so, so this only ever fires on a stuck one.
+-- A keeper's game locks what it keeps (client/keep.lua), and the lock stays with the car if FiveM moves it to another
+-- game anyway, so nobody else gets control. So everything a rope has kept is watched: if whoever should have it (its
+-- driver, else its keeper) still doesn't after STUCK_MS, its owner's game is told to let go ('whip_rope:letGo'),
+-- again every REMIND_MS.
 
 local STUCK_MS = 3000
 local REMIND_MS = 5000
-local TELL_TIMES = 5              -- told this often and still not theirs: not a lock of whip_rope's
+local TELL_TIMES = 5              -- told this often and still not theirs: not whip_rope's lock, given up on
 local FORGET_MS = 30 * 60 * 1000  -- a thing not kept for this long is no longer watched
 
 local function nameOf(src) return ('%s (%d)'):format(GetPlayerName(src) or '?', src) end
@@ -310,8 +294,7 @@ function Keepers.watch()
     end
 end
 
--- Drivers get in and out, and takes start and end, without an end changing: looked at once a second while anything
--- is out (and the watched cars while any is left)
+-- Once a second while anything is out: drivers and takes change without an end changing
 CreateThread(function()
     while true do
         Wait(1000)

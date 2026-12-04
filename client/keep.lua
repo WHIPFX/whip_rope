@@ -1,15 +1,10 @@
 --[[
     whip_rope — THE PULLER MOVES WHAT IT PULLS (server/keep.lua names who)
 
-    Every car and prop is moved by one game: its network owner (client/physics.lua's weMove). A prop dragged by a
-    car whose driver's game is not its owner is moved on another game, from a late picture of the car, while the
-    driver's own game has it as a solid it cannot move: a towed thing could throw the car it hangs off. So the
-    server names a KEEPER for what each rope pulls, and on the keeper's game this file takes control of it, stops
-    GTA handing it on (SetNetworkIdCanMigrate), asks again if it is lost anyway, and lets it go when told.
-
-    Until it is ours (a hand-over is a round trip; a server with sv_filterRequestControl set may refuse it for
-    good), our car (or ped) does not touch it, so the late copy cannot throw us. A kept car someone sits in, or
-    another player stands right by on foot, is let go: they must be able to get in and take it.
+    Only a thing's network owner moves it, so a towed prop owned by another game moves from a late picture of the car
+    and can throw it. The server names a KEEPER for what each rope pulls; on the keeper's game this file takes control,
+    stops GTA handing it on (SetNetworkIdCanMigrate), and lets it go when told. Until it is ours our car or ped does
+    not touch it; a kept car someone sits in, or another player stands by on foot, is let go.
 ]]
 
 local TICK_MS      = 250   -- how often control is looked at
@@ -26,10 +21,7 @@ local function entityOf(netId)
     return e
 end
 
---- Whether GTA may hand it on (unlocked) or not, said again at every look while it is ours. Only the game in control
---- can say, and the lock is on the THING: it goes with it to whoever gets it, comes back with it, and no native reads
---- it. Said only on a change, a game could think it unlocked while the lock was still on, and a player at the wheel
---- would never get control.
+--- Whether GTA may hand it on; set at every look while ours, as the lock goes with the thing and no native reads it.
 local function setLock(netId, entity, on)
     if entity and NetworkHasControlOfEntity(entity) then SetNetworkIdCanMigrate(netId, not on) end
 end
@@ -57,8 +49,7 @@ local function ourBody()
     return veh ~= 0 and veh or ped
 end
 
---- One thread while anything is kept: control looked at every TICK_MS, and every frame while something is not
---- ours yet (the no-touching lasts a frame at a time).
+--- One thread while anything is kept: every TICK_MS, and every frame (no-touching) while something is not ours.
 local function run()
     if running then return end
     running = true
@@ -123,17 +114,15 @@ RegisterNetEvent('whip_rope:keep', function(list)
     if next(keeping) then run() end
 end)
 
--- The server: a player has sat at the wheel of this a while and still has no control (server/keep.lua's watch). If
--- this game has it, its lock is lifted, whoever set it, so GTA hands it to the driver. Should this game still keep
--- it, its next look locks it again only once nobody is at the wheel.
+-- The server: a player at the wheel a while still has no control (server/keep.lua's watch), so the lock is lifted,
+-- whoever set it, for GTA to hand it to the driver
 RegisterNetEvent('whip_rope:letGo', function(netId)
     netId = tonumber(netId)
     if not netId then return end
     setLock(netId, entityOf(netId), false)
 end)
 
--- The cars a Director take drives on this game (server/keep.lua): the recording moves them, the rope never pulls one
--- (client/physics.lua's bodyOf). The whole list each time it changes.
+-- The cars a Director take drives on this game (the whole list on each change): the rope never pulls them
 RegisterNetEvent('whip_rope:driven', function(list)
     if type(list) ~= 'table' then return end
     local driven = {}

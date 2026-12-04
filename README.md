@@ -18,8 +18,8 @@ props and the map, tow with it and hang off it. Other resources make ropes of th
   too far.
 - **Nothing lost.** A player who leaves with ropes out gets them back as items.
 - **Three rope engines.** Classic (whip_rope 1.0.2's rope, exactly), Verlet (the same kind of rope, with its tuning
-  in the settings), or XPBD (experimental): the rope and what it is tied to solved together with real masses, so its
-  pull, stretch, snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
+  in the settings), or XPBD (experimental, the default): the rope solved with real masses, so its weight, stretch,
+  snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
 - **Rope looks.** Rope pieces, or a rope drawn with no entities at all: GTA's own rope renderer in whip's look, or
   textured triangles. Pick one in the settings; `/ropebench` compares what each costs.
 
@@ -60,17 +60,17 @@ While you hold an end, you can walk or jog but not sprint.
 
 **Rope engine** (`Config.Physics.Solver`) picks how ropes are worked out:
 
-- **Classic**: whip_rope 1.0.2's rope, exactly, its own code kept as it was (`client/classic/`, loaded by
-  `client/classic.lua`). The nodes are pulled to length by repeated passes, and how hard the rope pulls a car is a
-  separate tuned model (`Config.Coupling`: a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has
-  it: the settings page's tuning is Verlet's and does not reach it.
-- **Verlet**: the same kind of rope, with the changes made since (the ground and walls, ropes against ropes, its
-  passes, air and pull tuning on the settings page).
-- **XPBD (Experimental)**, the default: the rope and the cars and props it is tied to are solved together with their
-  real masses
-  (`Config.Xpbd`). The pull on a car, the hard stop, the snap when it is let go, a hanging player's weight and the
-  rope's tension all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope leaves
-  the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the stiffer rope.
+- **Classic**: whip_rope 1.0.2's rope, exactly (`client/classic/`, loaded by `client/classic.lua`). The nodes are
+  pulled to length by repeated passes, and how hard the rope pulls a car is a separate tuned model (`Config.Coupling`:
+  a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has it: the settings page's tuning is
+  Verlet's and does not reach it.
+- **Verlet**: the same kind of rope, with its own ground and wall collision and ropes against ropes, and its passes,
+  air and pull tuned on the settings page.
+- **XPBD (Experimental)**, the default: the rope is solved with real masses (`Config.Xpbd`), and the cars and props it
+  is tied to are pulled with a force from its stretch. Its tension, its hard stop, the snap when it is let go and a
+  hanging player's weight all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope
+  leaves the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the
+  stiffer rope.
 
 The settings page shows each engine's own settings only while it is picked. Every player uses the server's choice,
 and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
@@ -88,8 +88,7 @@ and ropes already out switch over where they are. `docs/xpbd.md` explains the so
   light is baked in, so it casts no shadow.
 
 A look that will not load on a player's game falls back to the next. A resource's rope with pieces of its own (a pump's
-hose) keeps them. Each look's own settings show only while it is picked; `docs/looks.md` explains each, and what is
-still to be seen in game.
+hose) keeps them. Each look's own settings show only while it is picked; `docs/looks.md` explains each.
 
 See **Rope System** in WHIP's docs (`whip_core/docs.html`).
 
@@ -116,12 +115,12 @@ and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a co
 
 ### Tests
 
-`lua54 tests/run.lua` runs the rope's real client files headlessly against a small stand-in world
+`lua54 tests/run.lua [name ...]` runs the rope's real client files headlessly against a small stand-in world
 (`tests/harness.lua`), with both engines: weights and tensions, towing, a hand's grip, snap-back, frame rates,
-switching engine mid-rope, snapping, a hose's hard length, the ground, ropes resting on each other, and the settings
-page. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that the
-classic engine moves every node exactly as that copy does. `lua54 tests/syntax.lua <files>` parses files as CfxLua
-does.
+switching engine mid-rope, snapping, a hose's hard length, the ground, ropes resting on each other, the looks and the
+settings page. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that
+the classic engine moves every node exactly as that copy does. `lua54 tests/syntax.lua <files>` parses files as CfxLua
+does; `lua54 tests/sweep.lua [filter]` runs some 25 scenarios in both engines and flags what looks wrong.
 
 ## License
 

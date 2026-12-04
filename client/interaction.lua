@@ -1,8 +1,7 @@
 --[[
-    What a player does with a rope on this game: taking an end, putting it down, letting it go, tying it, hanging off
-    it, and coiling it up. Each action changes the rope here at once and asks the server, which tells every game, or
-    sends the real rope back (whip_rope:correction). Every end change goes through Rope.ApplyEnd, so an end's fields
-    are never half one kind and half another.
+    What a player does with a rope: take an end, put it down, let it go, tie it, hang off it, coil it up.
+    Each action changes the rope here at once and tells the server, which tells every game or sends the real rope
+    back (whip_rope:correction). Every end change goes through Rope.ApplyEnd.
 ]]
 
 local DebugPrint = Rope.Util.DebugPrint
@@ -40,8 +39,8 @@ function Rope.GetVehicleMass(vehicle)
     return CLASS_MASS[GetVehicleClass(vehicle)] or 1500
 end
 
---- A frozen prop does not move (an anchor); anything else about 100 kg per cubic metre of its box. Only a guess
---- (the game can't read a prop's weight): a prop whose resource says what it weighs uses that (`mass`, GivenMass).
+--- A guess (the game can't read a prop's weight): a frozen prop is an anchor; anything else about 100 kg per
+--- cubic metre of its box.
 function Rope.GetObjectMass(object)
     if IsEntityPositionFrozen(object) then return 10000.0 end
     local min, max = GetModelDimensions(GetEntityModel(object))
@@ -59,8 +58,8 @@ local function FindWorldProp(model, worldPos)
     return nil
 end
 
--- A map prop that is not frozen is dragged on every game that has it (each moves its own copy) and kept, or it is
--- culled and comes back where it started. A frozen one is an anchor and is left alone.
+-- An unfrozen map prop is made draggable and kept from being culled (each game moves its own copy); a frozen one is
+-- an anchor, left alone.
 local function WakeWorldProp(object)
     if IsEntityPositionFrozen(object) then return false end
     local ok = pcall(function()
@@ -72,9 +71,8 @@ local function WakeWorldProp(object)
     return ok
 end
 
--- A car only one game has (not networked): on that game, the one of its model nearest where it was tied, within
--- LOCAL_CAR_REACH. No other game has it.
-local LOCAL_CAR_REACH = 1.5
+-- A car only this game has (not networked): the nearest of its model to where it was tied
+local LOCAL_CAR_REACH = 1.5   -- m
 
 local function FindLocalVehicle(model, worldPos)
     if not model or not worldPos then return nil end
@@ -88,15 +86,13 @@ local function FindLocalVehicle(model, worldPos)
     return best
 end
 
---- Where on a car an `edge` end is: at its nose ('front') or tail ('back'), a third of the way up its body. From its
---- model, so every game works out the same point.
+--- An `edge` end's offset: the car's nose ('front') or tail ('back'), a third of the way up, from its model.
 local function edgeOffset(entity, edge)
     local mn, mx = GetModelDimensions(GetEntityModel(entity))
     return vector3(0.0, edge == 'front' and mx.y or mn.y, mn.z + (mx.z - mn.z) * 0.3)
 end
 
---- The car or prop an end is tied to, on this game now (nil while it is not streamed in here), and
---- its mass. Asked again by the watchdog until it is found.
+--- The car or prop an end is tied to (nil while not streamed in), and its mass. The watchdog retries it.
 function Rope.ResolveEndEntity(rope, which)
     local endType = rope[which .. 'Type']
     if endType ~= 'vehicle' and endType ~= 'object' then return nil end
@@ -108,7 +104,7 @@ function Rope.ResolveEndEntity(rope, which)
             local e = NetworkGetEntityFromNetworkId(netId)
             if e and e ~= 0 and DoesEntityExist(e) then entity = e end
         end
-        -- A take car shown here as this game's own copy (its real one hidden, a little behind): the rope is on the copy
+        -- A take car shown here as a local copy: the rope goes on the copy
         local copy = entity and endType == 'vehicle' and Rope.Copies[entity]
         if copy and DoesEntityExist(copy) then entity = copy end
     elseif endType == 'vehicle' then
@@ -117,7 +113,7 @@ function Rope.ResolveEndEntity(rope, which)
         end
     elseif endType == 'object' then
         entity = FindWorldProp(rope[which .. 'ObjectModel'], rope[which .. 'WorldPos'])
-        -- Woken to be dragged — unless the end says it stays an anchor (`still`: a pump's hose, server/api.lua)
+        -- Woken to be dragged, unless the end stays an anchor (`still`)
         if entity and not rope[which .. 'ObjectActivated'] and not rope[which .. 'Still'] then
             rope[which .. 'ObjectActivated'] = WakeWorldProp(entity)
         end
@@ -141,8 +137,8 @@ end
 
 local function close(a, b) return a ~= nil and b ~= nil and #(a - b) < 0.01 end
 
--- Is `e` the end this rope already has? The server echoes both ends with every change; an unchanged end
--- keeps what this game found for it (a dragged map prop can't be re-found where it first stood).
+-- Is `e` the end this rope already has? The server echoes both ends on every change; an unchanged end keeps its
+-- entity (a dragged map prop can't be re-found where it first stood).
 local function sameEnd(rope, which, e)
     local t = type(e) == 'table' and e.type or 'free'
     if rope[which .. 'Type'] ~= t then return false end
@@ -154,11 +150,10 @@ local function sameEnd(rope, which, e)
     local netId = tonumber(e.netId)
     if netId and netId <= 0 then netId = nil end
     if rope[which .. 'NetId'] ~= netId or rope[which .. 'Edge'] ~= e.edge then return false end
-    -- (An edge end's offset is this game's own, from the model: Rope.ResolveEndEntity)
+    -- An edge end's offset is worked out here, from the model
     if not e.edge and not close(rope[which .. 'Offset'], v3(e.offset) or vector3(0.0, 0.0, 0.0)) then return false end
     if t == 'object' and rope[which .. 'GivenMass'] ~= givenMass(e) then return false end
-    -- A map prop, or a car only one game has: by model, where it stood. (A networked prop is its id: it has no
-    -- model or spot in the end, so asking for them here made every echo of one a new end, its pull started over.)
+    -- A map prop, or a car only one game has: by model and where it stood (a networked one is just its id)
     if not netId then
         return rope[which .. 'ObjectModel'] == tonumber(e.model) and close(rope[which .. 'WorldPos'], v3(e.worldPos))
             and rope[which .. 'LocalTo'] == tonumber(e.localTo)
@@ -166,11 +161,10 @@ local function sameEnd(rope, which, e)
     return true
 end
 
---- Set one end. `e` is an end as the server sends it:
+--- Set one end (the end it already has changes nothing). `e` is an end as the server sends it:
 ---   { type = 'held', heldBy } | { type = 'free' } | { type = 'fixed', pos, tied? } (tied: to the map, not put down)
 ---   | { type = 'vehicle', netId, offset } | { type = 'object', netId (0: a map prop), model, worldPos, offset, point }
 ---   | { type = 'vehicle', netId = 0, model, worldPos, offset, point, localTo } (a car only localTo's game has)
---- The end it already has changes nothing.
 function Rope.ApplyEnd(rope, which, e)
     if sameEnd(rope, which, e) then return end
     for _, f in ipairs(END_FIELDS) do rope[which .. f] = nil end
@@ -189,24 +183,23 @@ function Rope.ApplyEnd(rope, which, e)
         local netId = tonumber(e.netId)
         rope[which .. 'NetId'] = (netId and netId > 0) and netId or nil
         rope[which .. 'Offset'] = v3(e.offset) or vector3(0.0, 0.0, 0.0)
-        -- At a car's nose or tail: its offset worked out here from its model, once it is found (Rope.ResolveEndEntity)
+        -- At a car's nose or tail: the offset comes from its model once found
         if endType == 'vehicle' and (e.edge == 'front' or e.edge == 'back') then rope[which .. 'Edge'] = e.edge end
-        -- What a prop really weighs, when its resource said (server/api.lua); else Rope.GetObjectMass guesses
+        -- A prop's weight from its resource; else Rope.GetObjectMass guesses
         if endType == 'object' then rope[which .. 'GivenMass'] = givenMass(e) end
         if endType == 'object' or not rope[which .. 'NetId'] then
             rope[which .. 'ObjectModel'] = tonumber(e.model)
             rope[which .. 'WorldPos'] = v3(e.worldPos)
             rope[which .. 'Point'] = v3(e.point)
             rope[which .. 'LocalTo'] = tonumber(e.localTo)
-            rope[which .. 'Still'] = e.still == true or nil   -- a map prop that stays an anchor (server/api.lua)
+            rope[which .. 'Still'] = e.still == true or nil   -- a map prop that stays an anchor
         end
         Rope.ResolveEndEntity(rope, which)
     elseif endType ~= 'free' then
         rope[which .. 'Type'] = 'free'
     end
 
-    -- An end node is an ordinary node again (it is pinned while held or tied), and the pull starts
-    -- over, after its settling time
+    -- The end node is ordinary again (pinned while held or tied) and the pull starts over
     Rope.ResetNodeMass(node)
     rope[which .. 'SmoothedForce'] = 0
     rope[which .. 'LastCoupleType'] = nil
@@ -216,8 +209,7 @@ end
 
 local holdWalk = false
 
---- The hold's walk as Config.Holding says, or off: the walk style through whip's walk override and the top speed
---- through its control block. Both are swept by whip_core if this resource stops.
+--- The hold's walk style and top speed from Config.Holding, or off. whip_core clears both if this resource stops.
 local function applyHoldWalk()
     local h = Config.Holding or {}
     local style = holdWalk and h.WalkStyle or nil
@@ -240,11 +232,11 @@ function Rope.SetHoldingWalk(on)
     applyHoldWalk()
 end
 
--- Changed in /whip → Settings while holding: at once
+-- Settings changed while holding apply at once
 Whip.onConfigChanged('Holding.Speed', function() if holdWalk then applyHoldWalk() end end)
 Whip.onConfigChanged('Holding.WalkStyle', function() if holdWalk then applyHoldWalk() end end)
 
---- whip_core (re)started or stopped: it has forgotten the override, so the next SetHoldingWalk sets it again.
+--- whip_core restarted or stopped and forgot the override: the next SetHoldingWalk sets it again.
 function Rope.ForgetHoldingWalk()
     holdWalk = false
 end
@@ -258,14 +250,14 @@ local function busyReason()
     return nil
 end
 
---- May this player take this end now? (the prompt asks every frame: no waiting, no toasts)
+--- May this player take this end now? (asked every frame: no waiting, no toasts)
 function Rope.CanTakeEnd(ropeId, which)
     local rope = Rope.System.ropes[ropeId]
     if not rope or not rope.serverRopeId then return false end
     if rope[which .. 'Type'] == 'held' then return false end
-    if rope.opts and rope.opts.noTake then return false end   -- (a resource's rope that may not be picked up)
+    if rope.opts and rope.opts.noTake then return false end
     if not Config.Rules.AnyoneCanHandle and rope.ownerServerId ~= Rope.MyServerId() then return false end
-    -- Tied to a car only one game has: only its player has it to untie
+    -- Tied to a car only one game has: only that player can untie it
     if rope[which .. 'Type'] == 'vehicle' and not rope[which .. 'NetId']
         and rope[which .. 'LocalTo'] ~= Rope.MyServerId() then return false end
     return busyReason() == nil
@@ -286,8 +278,7 @@ end
 
 -- Putting the held end down, letting it go, tying it
 
--- Having put one end somewhere, you take the other if it is lying loose: put the rope out, tie it to
--- a car, and you are holding the other end ready to tie to the next. (The server decides the same.)
+-- Having put one end somewhere, take the other if it is loose (the server does the same)
 local function TakeOtherIfLoose(rope, which)
     local other = Rope.OtherEnd(which)
     if rope[other .. 'Type'] == 'free' then
@@ -321,32 +312,30 @@ function Rope.LetGoHeldEnd()
     return true
 end
 
---- Can the held end be tied to this? (the aim prompt asks every frame) `world`: it is the map itself (a wall, the
---- ground: whip's aimBox 'world', no entity), allowed by Config.Rules.TieToMap.
+--- Can the held end be tied to this? (asked every frame) `world`: the map itself (a wall, the ground; no entity).
 function Rope.CanTieTo(entity, world)
     local rope = Rope.MyHeld()
     if not rope or not rope.serverRopeId then return false end
     if world then return Config.Rules.TieToMap ~= false end
     if not entity or entity == 0 or not DoesEntityExist(entity) then return false end
-    -- Any car: networked, or only this game's (a whip_scenes scene's)
+    -- Any car, networked or local
     if IsEntityAVehicle(entity) then return true end
     -- Never to the rope's own props, nor to a prop something is carrying
     return IsEntityAnObject(entity) and GetEntityModel(entity) ~= Config.Visuals.PropModel
         and not IsEntityAttached(entity)
 end
 
--- How far off the map's surface a rope tied to it ends (m): its end just clear of the wall, never in it
-local MAP_TIE_OFF = 0.03
+local MAP_TIE_OFF = 0.03   -- m: a map tie's end sits this far off the surface
 
---- Tie the held end to `entity` at `point`, the spot the player looks at on it (whip's aimBox prompt). `world`: the
---- map itself there (no entity), its surface facing `normal`: the end stays at that spot, like a post.
+--- Tie the held end to `entity` at `point` (where the player aims). `world`: to the map there, its surface facing
+--- `normal`.
 function Rope.TieHeldEnd(entity, point, world, normal)
     local rope, _, which = Rope.MyHeld()
     if not rope or not rope.serverRopeId or not Rope.CanTieTo(entity, world) or not point then return false end
     if world then
         local out = normal
         if not out or #out < 0.5 then
-            -- (No surface to go by: back toward where the look came from)
+            -- No normal: back toward the camera
             local cam = GetFinalRenderedCamCoord()
             out = cam - point
             if #out < 0.001 then out = vector3(0.0, 0.0, 1.0) end
@@ -358,13 +347,12 @@ function Rope.TieHeldEnd(entity, point, world, normal)
         return true
     end
     local off = GetOffsetFromEntityGivenWorldCoords(entity, point.x, point.y, point.z)
-    -- This game's copy of a take car (whip_core's recorded drives sync): tied to the real car it shows, at the same point
-    -- on it (the copy is where the real one is). Not a car only this game has.
+    -- A take car's local copy: tie to the real car it shows, at the same point
     local real = Rope.CopyOf[entity]
     if real and DoesEntityExist(real) and NetworkGetEntityIsNetworked(real) then entity = real end
 
     if IsEntityAVehicle(entity) and not NetworkGetEntityIsNetworked(entity) then
-        -- A car only this game has: the server keeps its model and where it stood, and only this game finds it
+        -- A car only this game has: the server keeps its model and spot; only this game finds it
         local model = GetEntityModel(entity)
         local at = GetEntityCoords(entity)
         Rope.ApplyEnd(rope, which, { type = 'vehicle', netId = 0, model = model, worldPos = at, offset = off,
@@ -403,7 +391,7 @@ function Rope.CoilHeldRope()
         Notify("That rope isn't yours to coil up", 'error')
         return false
     end
-    -- The bar draws in the hint capsule: ours steps aside until the server says it has ended
+    -- The server's bar draws in the hint capsule: ours steps aside until it ends
     Rope.Coiling = GetGameTimer()
     TriggerServerEvent('whip_rope:coil', rope.serverRopeId)
     return true
@@ -411,26 +399,24 @@ end
 
 -- Hanging off it
 
--- What hanging changes on the ped beyond whip's ped hold, put back as it was when they let go. GTA's ped config flags,
--- by the names in citizenfx's natives list (SetPedConfigFlag).
+-- Ped config flags set while hanging, restored on letting go
 local HANG_PED_FLAGS = {
     60,    -- IsStanding
     68,    -- IsSitting
     104,   -- OpenDoorArmIK
     72,    -- ClearRadarBlipOnDeath
 }
-local LET_GO_MS = 1000   -- our own ragdoll let go of the rope: limp this long as it falls, then up
+local LET_GO_MS = 1000   -- ms: our ragdoll falls limp this long after letting go
 local savedPed = nil
 
---- Our ped as it hangs. `own`: it is the body on the rope (a ragdoll hang): its ragdoll and collision stay, and it is
---- hidden from everyone else. Otherwise a stand-in hangs and our ped is hidden, put under the hand every frame. What it
---- changes is saved once and put back when they let go.
+--- Our ped as it hangs. `own`: it is the body on the rope (a ragdoll hang), hidden from other games. Otherwise a
+--- stand-in hangs and our ped is hidden. What it changes is saved and put back on letting go.
 local function HangPedOn(ped, own)
     -- BOOL natives answer 1 or false, never true
     savedPed = savedPed or { ragdoll = CanPedRagdoll(ped) and true or false, flags = {} }
     Rope.HangOwnBody = own == true
     if own then
-        -- Hidden from every other game (each hangs its own stand-in of us), unhurt
+        -- Hidden from other games (each hangs its own stand-in of us), unhurt
         Whip.core:HoldPlayerPed('hang', { hidden = true, invincible = true })
     else
         for _, f in ipairs(HANG_PED_FLAGS) do
@@ -440,8 +426,7 @@ local function HangPedOn(ped, own)
         SetPedCanRagdoll(ped, false)
         SetPedCanRagdollFromPlayerImpact(ped, false)
         SetPedRagdollOnCollision(ped, false)
-        -- Hidden (from everyone), no collision, unhurt: whip's one owner of these, so letting go never
-        -- shows an admin who is invisible
+        -- Hidden, no collision, unhurt, through whip's ped hold so letting go never reveals an invisible admin
         Whip.core:HoldPlayerPed('hang', { hidden = true, noCollision = true, invincible = true })
     end
     -- No walking, jumping or shooting; jump is read (disabled) to let go
@@ -459,11 +444,10 @@ local function HangPedOff(ped)
     for f, was in pairs(saved.flags) do SetPedConfigFlag(ped, f, was == true) end
     SetPedCanRagdoll(ped, saved.ragdoll ~= false)
     SetPedCanRagdollFromPlayerImpact(ped, true)
-    -- GTA's own: off. (Left on, a player who had hung from a rope fell over at every bump and kerb wherever the server
-    -- lets players ragdoll on collision, game_enablePlayerRagdollOnCollision; multiplayer GTA had hidden it, 5 Dec.)
+    -- GTA's own default: off
     SetPedRagdollOnCollision(ped, false)
     if own and IsPedRagdoll(ped) and not IsEntityDead(ped) then
-        -- The body it was lets go as one: its hang's ragdoll was asked for a minute, now a moment, falling
+        -- The hang's long ragdoll cut to a moment's fall
         SetPedToRagdoll(ped, LET_GO_MS, LET_GO_MS, 0, false, false, false)
     else
         ClearPedTasks(ped)
@@ -475,7 +459,6 @@ function Rope.GetNearestRopeNode(pos, onlyRopeId)
     local best = Config.PlayerHang.GrabRadius
     local bestKey, bestIndex
     for ropeKey, rope in pairs(Rope.System.ropes) do
-        -- (Nor a locked rope, nor one that may not be hung from)
         if (onlyRopeId == nil or ropeKey == onlyRopeId) and not (rope.opts and (rope.opts.locked or rope.opts.noHang)) then
             for i = 2, #rope.nodes - 1 do
                 local d = #(pos - rope.nodes[i].position)
@@ -494,8 +477,7 @@ function Rope.CanHang(ropeId)
     return Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId) ~= nil
 end
 
---- Hang off the rope: from the node nearest the player (the prompt), or from `atNode` (2 .. its last but one: the
---- HangOnRope export). true, or false and why.
+--- Hang off the rope from the node nearest the player, or from `atNode` (2 .. last but one). true, or false and why.
 function Rope.HangOnRope(ropeId, atNode)
     if not Config.PlayerHang.Enabled then return false, 'hanging is off' end
     local rope = Rope.System.ropes[ropeId]
@@ -515,21 +497,19 @@ function Rope.HangOnRope(ropeId, atNode)
 
     local me = Rope.MyServerId()
     Rope.HangingPlayers[me] = { serverRopeId = rope.serverRopeId, nodeIndex = nodeIndex }
-    -- main.lua's let-go (jump) waits half a second from here, so nothing pressed with the hold drops it
+    -- main.lua's let-go (jump) waits half a second from here
     Rope.HangStartedAt = GetGameTimer()
     Rope.SetHangingNodeMass(rope.nodes[nodeIndex])
     local ped = PlayerPedId()
-    -- As a ragdoll, our own ped is the body on the rope (the camera follows it); by the animation, a stand-in
+    -- Ragdoll style: our own ped is the body on the rope; animation style: a stand-in
     HangPedOn(ped, (Config.PlayerHang.Style or 'ragdoll') == 'ragdoll')
     TriggerServerEvent('whip_rope:hang', rope.serverRopeId, nodeIndex)
-    -- Our own stand-in in a thread of its own, as everyone else's (EnsureClone): it waits for its model, and the
-    -- ragdoll's tie a few frames (client/hang_ragdoll.lua), and this runs in the Hang prompt's own callback
+    -- Our stand-in is made in its own thread: it waits for its model, and this runs in the prompt's callback
     Rope.EnsureClone(me)
     return true
 end
 
---- Stop hanging, here. `tellServer` false when the server already knows (it said so, or a death or a
---- logout it handles itself).
+--- Stop hanging. `tellServer` false when the server already knows.
 function Rope.DetachPlayerFromRope(tellServer)
     local me = Rope.MyServerId()
     local hangData = Rope.HangingPlayers[me]
@@ -567,13 +547,12 @@ function Rope.DetachAllPlayersFromRope(serverRopeId)
 end
 
 -- Shot while hanging: off the rope (Config.PlayerHang.ShotKnocksOff)
--- A hanging player is hidden and unhurt; every game shows a collisionless stand-in. The shooter's game checks whether
--- its shot passed through a stand-in with nothing solid in the way and tells the server, which checks again and
--- knocks them off. The shot itself does no damage.
+-- Stand-ins have no collision, so the shooter's game checks whether its shot passed through one with nothing solid in
+-- the way and tells the server, which checks again and knocks them off. The shot does no damage.
 
-local SHOT_RANGE  = 300.0   -- metres a shot's line is followed (about GTA's longest gun; server/main.lua's too)
-local SHOT_REACH  = 0.45    -- metres from a stand-in's body line (hands to feet) a shot counts as hitting them
-local SHOT_REPEAT = 1000    -- ms: one word to the server a second for each player, however fast the gun fires
+local SHOT_RANGE  = 300.0   -- m: how far a shot's line is followed (as server/main.lua)
+local SHOT_REACH  = 0.45    -- m: from a stand-in's body line that counts as a hit
+local SHOT_REPEAT = 1000    -- ms: at most one report per player this often
 local shotTold = {}         -- [serverId] = when we last told the server
 
 local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
@@ -615,7 +594,7 @@ local function camForward()
     return vector3(-math.sin(z) * math.cos(x), math.cos(z) * math.cos(x), math.sin(x))
 end
 
---- Every frame while a stand-in is about (main.lua): a shot of ours that went through someone hanging.
+--- Every frame while a stand-in is about: reports a shot of ours that went through someone hanging.
 function Rope.CheckShotsAtHanging()
     if not Config.PlayerHang.ShotKnocksOff then return end
     local ped = PlayerPedId()
@@ -630,7 +609,7 @@ function Rope.CheckShotsAtHanging()
         if serverId ~= me and Rope.HangingPlayers[serverId] and (not told or now - told >= SHOT_REPEAT)
             and DoesEntityExist(clone.ped) then
             local c = GetEntityCoords(clone.ped)
-            -- The stand-in's body: hands up at the rope (HangSpot puts it 1 m under the node) to the feet
+            -- The stand-in's body, hands to feet
             local gap, at = closest(from, to, c + vector3(0.0, 0.0, 0.9), c - vector3(0.0, 0.0, 1.0))
             if gap <= SHOT_REACH then
                 -- Nothing solid between our head and them: the map and props (not cars: ours, in a drive-by)
@@ -646,8 +625,7 @@ function Rope.CheckShotsAtHanging()
     end
 end
 
---- We were shot off the rope (the server checked the shooter's word; whip_rope:shotOff): let go, and
---- fall limp, pushed a little away from the shot.
+--- Shot off the rope (whip_rope:shotOff): let go and fall limp, pushed a little away from the shot.
 function Rope.KnockedOffRope(fromX, fromY, fromZ)
     if not Rope.IsPlayerHanging() then return end
     Rope.DetachPlayerFromRope(false)
@@ -667,20 +645,19 @@ end
 -- A rope on this game: made from what the server sends, and gone
 
 --- Build a rope from the server's record of it: { serverRopeId, owner, originPosition, origin, tail, nodes, link }.
---- Its props come a moment later (the model may still be loading).
+--- Its props come once the model has loaded.
 function Rope.AddRopeFromServer(data)
     local id = data.serverRopeId
     local start = v3(data.originPosition)
     if not id or not start or Rope.System.ropes[id] then return nil end
 
-    -- Its own node count and link length, which the server gave it as it was made (every rope has them): built and
-    -- simulated from those for as long as it lasts, so it matches every other game's, whatever Config.Rope says now
+    -- Its own node count and link length from the server, so it matches every game whatever Config.Rope says now
     local count = math.floor(tonumber(data.nodes) or Config.Rope.SegmentCount)
     local link = tonumber(data.link) or Config.Rope.SegmentLength
     local rope = {
         id = id,
         serverRopeId = id,
-        -- A resource's rope (server/api.lua): its tag, how it behaves
+        -- A resource's rope: its tag and options
         kind = data.kind,
         opts = type(data.opts) == 'table' and data.opts or nil,
         resource = type(data.resource) == 'string' and data.resource or nil,
@@ -703,8 +680,7 @@ function Rope.AddRopeFromServer(data)
     return rope
 end
 
---- Draw the rope once its look has loaded, in its own thread. The watchdog below retries ropes that
---- aren't drawn yet; a look changed mid-load is loaded in turn.
+--- Draw the rope once its look has loaded, in its own thread. The watchdog retries ropes not drawn yet.
 function Rope.EnsureRopeProps(rope)
     if not Config.Visuals.RenderProps or rope.lookReady or rope.propsLoading then return end
     rope.propsLoading = true
@@ -713,13 +689,12 @@ function Rope.EnsureRopeProps(rope)
             local generation = Rope.LookGeneration()
             local style = Rope.LoadLook()
             if not style or Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end
-            -- A resource's rope in its own pieces (a pump's hose) keeps them under the looks that draw no pieces of
-            -- their own (they would draw it in whip's rope texture)
+            -- A resource's rope in its own pieces (a pump's hose) keeps them under looks that draw no pieces
             if (style == 'gtawhip' or style == 'poly') and rope.opts and rope.opts.look
                 and IsModelInCdimage(Rope.SegmentModel()) and Rope.EnsureLookLoaded('segments') then
                 style = 'segments'
             end
-            -- A resource's rope in its own pieces (a pump's hose): those loaded first (client/api.lua)
+            -- Its own pieces load first (client/api.lua)
             if style == 'segments' then Rope.LoadOwnLook(rope) end
             if Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end
             if generation == Rope.LookGeneration() then
@@ -752,8 +727,8 @@ local function hangFrom(top, n, seg, dir, flags)
     return out
 end
 
---- Lay a rope's nodes out afresh, at rest: between its ends when both are held or tied, else hanging from the one
---- that is down to the ground and along it. For a new rope, and one waking after being out of range.
+--- Lay a rope's nodes out at rest: between its ends when both are held or tied, else hanging from the one that is
+--- down to the ground and along it.
 function Rope.SettleRope(rope)
     local nodes = rope.nodes
     local n = #nodes
@@ -786,12 +761,11 @@ function Rope.SettleRope(rope)
     rope.originSmoothedForce, rope.tailSmoothedForce = 0, 0
     -- No stored spring carried over
     rope.storedEnergy, rope.peakTension, rope.prevTension, rope.isSnapBackActive = 0, 0, nil, false
-    -- Laid out afresh: stepped from here (a rope at rest is not: client/main.lua)
+    -- Woken so it is stepped (a rope at rest is not)
     Rope.WakeRope(rope)
 end
 
---- The only way a rope leaves this game: anyone hanging is let down (our own player fully restored),
---- its props go, and client/ui.lua's prompts with it.
+--- The only way a rope leaves this game: anyone hanging is let down, and its props and prompts go.
 function Rope.DeleteRope(ropeKey)
     local rope = Rope.System.ropes[ropeKey]
     if not rope then return false end
@@ -807,9 +781,8 @@ function Rope.DeleteAllRopes()
 end
 
 -- A tied prop that broke or went
--- A map prop can break or be culled. Every game re-finds its own copy; the rope's owner, near enough to see, says
--- when it is gone and the server lets the end go everywhere. A car only one game has is that game's to report, once
--- it has been gone LOCAL_CAR_GRACE_MS. Networked cars and props are the server's to watch.
+-- A lost map prop is reported by the rope's owner when near enough to see; a car only one game has, by that game
+-- once gone LOCAL_CAR_GRACE_MS. The server watches networked cars and props.
 
 local LOCAL_CAR_GRACE_MS = 3000
 
@@ -834,11 +807,11 @@ function Rope.EnsureClone(serverId)
     end)
 end
 
--- A take car's copy (whip_core's Experimental recorded drives sync)
--- A Director car playing a take is shown on this game as a copy only this game has, the real one hidden underneath. A
--- rope tied to the real car is drawn on the copy while it is there (client/physics.lua's ResolveEndAnchor).
+-- A take car's copy (whip_core's recorded drives)
+-- A car playing a take is shown here as a local copy, the real one hidden. A rope tied to the real car is drawn on
+-- the copy while it is there.
 
---- Copies that have gone, forgotten (a handle is reused: a new car must not be taken for a copy).
+--- Forget copies that have gone (handles are reused).
 local function forgetGoneCopies()
     for copy, real in pairs(Rope.CopyOf) do
         if not DoesEntityExist(copy) then
@@ -869,8 +842,7 @@ AddEventHandler('whip_core:vehicle:copied', function(e)
     retieTo(real)
 end)
 
---- A copy this rope end was on has gone (its take is over): forgotten, and the end on the real car again. Answers what
---- the end is on now, or nil.
+--- A copy this rope end was on has gone: the end goes back on the real car. Returns what it is on now, or nil.
 function Rope.CopyGone(rope, which, copy)
     local real = Rope.CopyOf[copy]
     Rope.CopyOf[copy] = nil

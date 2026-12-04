@@ -1,16 +1,9 @@
 --[[
     whip_rope — THE WORLD
 
-    The ground and walls, people walking through the rope, explosions.
-
-    Every probe here is the SYNCHRONOUS shape test, so its answer is there in the same step (the
-    async one is often not ready on the frame it was started).
-
-    What the checks see is read from Config each step, so the settings page's switches (props, cars, people:
-    shared/settings.lua) count at once. The map is always probed, so a rope never falls through the world.
-
-    Steps follow the frame rate (client/main.lua): a push is scaled by the step's length (`dt`) so it adds as much
-    speed a second at any rate, and a friction is a share kept each 1/60 s (Rope.KeptOver).
+    The ground and walls, cars, people walking through the rope, explosions. Every probe is the synchronous shape
+    test, so its answer is there in the same step. Config is read each step, so the settings page counts at once.
+    A push is scaled by the step's length (`dt`); a friction is a share kept each 1/60 s (Rope.KeptOver).
 ]]
 
 local REF_DT = Rope.Const.REF_DT
@@ -67,12 +60,10 @@ local function refreshPedCache()
     for i = #list, n + 1, -1 do list[i] = nil end
 end
 
---- [ped] = serverRopeId: a stand-in hanging off that rope. It never pushes that rope: its body, just under the hand,
---- would shove the node below it up, and the rope would snap it back down.
+--- [ped] = serverRopeId: a stand-in hanging off that rope, which it never pushes (its body is just under the hand).
 Rope.OnRope = Rope.OnRope or {}
 
--- Is this ped someone hanging off this rope or holding one of its ends? (They move with it; they
--- never push it — a holder's own legs kicked the nodes by their hand as they walked.)
+-- Is this ped hanging off this rope or holding one of its ends? (They move with it, so never push it.)
 local function onTheRope(ped, rope)
     if rope.serverRopeId and Rope.OnRope[ped] == rope.serverRopeId then return true end
     for _, which in ipairs({ 'origin', 'tail' }) do
@@ -129,8 +120,7 @@ function Rope.ApplyPlayerInteraction(rope, dt)
             and entry.y >= minY - r and entry.y <= maxY + r
             and entry.z >= minZ - r and entry.z <= maxZ + r then
             local ped = entry.ped
-            -- Moving or tumbling first (two natives: someone standing by costs no more), then the rest. (A ped gone
-            -- reads no speed and no tumble, so asking those first changes nothing.)
+            -- Moving or tumbling first (someone standing by costs two natives), then the rest
             local pedVel = GetEntityVelocity(ped)
             local pedSpeed = #pedVel
             local isRagdoll = pedSpeed < 0.3 and IsPedRagdoll(ped) or false
@@ -204,10 +194,9 @@ function Rope.ApplyExplosionInteraction(rope, dt)
     end
 end
 
---- Where an explosion near `center` is, by halving spheres (at most ~35 IsExplosionInSphere calls),
---- or nil when it never narrowed down at all (never "at the rope's middle").
+--- Where an explosion near `center` is (halving spheres), or nil.
 function Rope.FindExplosionPosition(center, radius)
-    if Rope.UseClassic() then return Rope.Classic.FindExplosionPosition(center, radius) end   -- (Classic: main's own)
+    if Rope.UseClassic() then return Rope.Classic.FindExplosionPosition(center, radius) end   -- (Classic engine)
     local pos = center
     local r = radius
     local located = false
@@ -246,9 +235,7 @@ local MAP_FLAG = 1           -- the map itself (the ground, roads, buildings): a
 local PROPS_FLAG = 16        -- props and objects: Config.WorldCollision.Props
 local IGNORE_NEAR = 1.5      -- metres: a node's probes look through an anchor (rope.probeIgnore) this near it
 
---- What a rope's ground and wall probes see: the map always, so a rope never falls through the world, and props
---- unless Config.WorldCollision.Props is off (read each time: the settings page changes it live). A resource's rope
---- may say its own (opts.collide.props: server/api.lua).
+--- What a rope's ground and wall probes see: the map always, props unless turned off (or its opts.collide.props).
 function Rope.WorldFlags(rope)
     local props = Config.WorldCollision.Props ~= false
     local own = rope and rope.opts and rope.opts.collide
@@ -257,7 +244,7 @@ function Rope.WorldFlags(rope)
 end
 -- A node moving sideways looks WALL_LOOK ahead for a wall; a clear look serves while it goes on the same way (within
 -- WALL_SAME_WAY, WALL_DRIFT across and up or down), until a wall past its reach could be within wallOffset of it
-local WALL_LOOK = 0.30         -- (a clear look serves over 22 cm: at 300 fps and 10 m/s, eight frames)
+local WALL_LOOK = 0.30         -- m
 local WALL_MARGIN = 0.02
 local WALL_DRIFT = 0.02
 local WALL_SAME_WAY = 0.98
@@ -278,9 +265,7 @@ local function groundUnder(node, x, y, z, flags, ignore, r)
                 return true, g.z
             end
         elseif z < g.at + GROUND_MISS_DRIFT and z > g.at - GROUND_MISS_DRIFT then
-            -- Nothing within 20 cm of it there last time, and it has hardly moved since: nothing there now. (A rope
-            -- held up off the ground, taut or hanging, cast a ray from every checked node every step and found nothing
-            -- each time.) Any ground the band it has drifted out of could hold would be too far below it to touch.
+            -- Nothing within 20 cm of it there last time, and it has hardly moved since: nothing there now
             g.steps = g.steps - 1
             return false, g.z
         end
@@ -296,18 +281,11 @@ end
 -- ============================================================================
 -- THE GROUND FROM A GRID (Config.WorldCollision.Ground = 'grid')
 -- ============================================================================
--- The other way to find the ground, to compare with the rays above: the settings page swaps them, at once. The ground
--- is looked for once at each point of a grid GRID_CELL apart, every surface found down that point's column is kept,
--- and a node reads the four points round it (blended by how near it is to each) instead of casting a ray. Every rope
--- and every node there reads the same answers, so a rope moving over ground a rope has been on casts no ray. Every
--- node reads it (not only every CheckSpacing'th), as a read costs no ray. Walls, cars and people are found by rays.
---
--- A column is looked down a GRID_BAND at a time, as nodes come to it: a ray from the top of the slice, then on from
--- just under each surface it hits, so a node under a table or a bridge finds the floor it is on. What was found is
--- kept GRID_KEEP_MS (a column that found nothing, GRID_KEEP_EMPTY_MS: the map may not have loaded there yet), then
--- looked for again, so a prop moved or knocked over is seen again soon. Kept apart for the map alone and the map with
--- props (Rope.WorldFlags), which see different ground. A node near an anchor its rope looks through
--- (rope.probeIgnore) casts a ray: a kept column is every rope's, and cannot look through one rope's anchor.
+-- The other way to find the ground (the settings page swaps them at once): each point of a grid GRID_CELL apart is
+-- looked down a GRID_BAND at a time, on from under each surface hit, and every surface kept (GRID_KEEP_MS, or
+-- GRID_KEEP_EMPTY_MS if none: the map may not have loaded), per set of flags. A node blends the four points round it
+-- instead of casting a ray, so all ropes share the answers. Walls, cars and people still use rays, as does a node
+-- near an anchor its rope looks through (rope.probeIgnore).
 
 local GRID_CELL = 0.25          -- metres between the grid's points
 local GRID_BAND = 1.0           -- a column is looked down this much at a time (m)
@@ -423,17 +401,11 @@ function Rope.GridPoints() return Grid.count end
 -- CARS
 -- ============================================================================
 
--- A car is curved and sloped all over, so the map's two probes don't suit it: straight down would lift a node that
--- touches a car's side up onto it (as much as 20 cm at a time), and the links would yank its neighbours after it,
--- so the rope never rests. On a car a node is pushed out along the car's own surface instead:
---   * moving, its move this step is swept: a ray from where the last step left it (outside) to a gap past where
---     it is now. A hit puts it that gap out from the surface, along the surface's normal.
---   * touching, it looks along that normal the next step (from a little outside the surface to a little inside),
---     so one lying on a slope stays where it lies instead of creeping in and being pushed back out. That surface is
---     kept a few steps while the node and the car stay put, as the ground's is.
--- Either way its speed into the car is taken away (nothing bounces back), the surface holds it against gravity as
--- the ground does (less the steeper it is: none up a car's side), and along it it slides with the ground's
--- friction. Only nodes within a car's reach look at all.
+-- A car is curved all over, so a straight-down probe would lift a node on its side up onto it. Instead a moving
+-- node's move is swept (a ray from its last place to a gap past now), and a touching node looks along the surface's
+-- normal (kept a few steps while it and the car stay put). Either way it is put CAR_GAP out, its speed into the car
+-- taken away, held against gravity by how flat the surface is, and slides with the ground's friction. Only nodes
+-- within a car's reach look.
 
 local CAR_FLAG = 2
 local CAR_GAP = 0.05       -- how far off a car's surface a node rests (m)
@@ -514,13 +486,11 @@ local function looksAtCars(rope)
     return vehicles
 end
 
---- Would anything about move a rope lying still in `box` ({ x0, y0, z0, x1, y1, z1 }: a rope at rest, client/main.lua)?
---- What its step answers to, with the step's own margins and speeds: someone near it moving or fallen
---- (ApplyPlayerInteraction), a car near it moving (pushOffCars, when the rope looks at cars), an explosion
---- (ApplyExplosionInteraction). Answers what, or nil.
+--- Would anything move a rope at rest in `box` ({ x0, y0, z0, x1, y1, z1 })? Someone moving or fallen, a car moving
+--- (if it looks at cars) or an explosion near it, by the step's own margins. Answers what, or nil.
 ---@return string|nil
 function Rope.DisturbedNear(rope, box)
-    if Rope.UseClassic() then return Rope.Classic.DisturbedNear(rope, box) end   -- (Classic: main's own)
+    if Rope.UseClassic() then return Rope.Classic.DisturbedNear(rope, box) end   -- (Classic engine)
     if Rope.System.recentExplosions[1] then return 'an explosion' end
     local pi = Config.PlayerInteraction
     if pi.Enabled then
@@ -672,14 +642,12 @@ local function ignoreNear(anchors, pos)
     return best
 end
 
--- The frictions kept for a step of this length, worked out again only when the length or the setting changes (every
--- rope steps by the same length in a frame: two powers a rope a step saved)
+-- The frictions kept for a step of this length, worked out again only when the length or the setting changes
 local frictionFor = { r = -1, ground = -1, groundKept = 1.0, wallKept = 1.0 }
 
 function Rope.ApplyWorldCollision(rope, dt)
     local cfg = Config.WorldCollision
-    -- This step in 1/60 s steps: a node's move this step is its speed × this step's length, so the speeds below
-    -- (read as moves in a 1/60 s step) are scaled by it, and each friction is a share kept per 1/60 s
+    -- This step in 1/60 s steps: the speeds below (moves in a 1/60 s step) are scaled by it
     local r = Rope.StepScale(dt)
     local kept = Rope.KeptOver
 
@@ -697,10 +665,8 @@ function Rope.ApplyWorldCollision(rope, dt)
     local groundFriction = ff.groundKept
     local wallOffset = cfg.WallOffset or 0.06
     local wallFriction = ff.wallKept
-    -- What this rope's probes look through (rope.probeIgnore = { [entity] = true }): what a body hangs from on it, an
-    -- invisible anchor with collision, which the node beside it would take for ground and be lifted onto.
-    -- A probe can look through one entity, so each node looks through the anchor nearest it (within IGNORE_NEAR):
-    -- several people hanging off one rope each have their own.
+    -- What this rope's probes look through (rope.probeIgnore = { [entity] = true }): the invisible anchors bodies hang
+    -- from, which would read as ground. A probe looks through one entity, so each node takes the nearest (IGNORE_NEAR).
     local anchors = nil
     if rope.probeIgnore then
         for e in pairs(rope.probeIgnore) do
@@ -780,11 +746,8 @@ function Rope.ApplyWorldCollision(rope, dt)
                 if checked and hSpeed >= 0.005 * r then
                     pos = node.position
                     local dirX, dirY = velocity.x / hSpeed, velocity.y / hSpeed
-                    -- The last look ahead still covers where it is now when it found no wall, and the node has gone on
-                    -- the same way, at the same height, less far than would bring a wall past that look's reach within
-                    -- wallOffset of it: a ray now would find what that one found. (At 300 fps a node moves a few cm a
-                    -- frame, and a ray every frame looked along the same 15 cm again and again.) A wall in reach: a
-                    -- ray every step.
+                    -- A clear last look still covers it while it goes on the same way at the same height, short of
+                    -- where a wall past that look's reach could be within wallOffset; a wall in reach: a ray every step
                     local look = node.wallLook
                     local covered = false
                     if look and look.ignore == (ignore or 0) and look.flags == flags then
@@ -835,9 +798,8 @@ function Rope.ApplyWorldCollision(rope, dt)
     -- On the grid every node has read its own ground (above)
     if grid then return end
 
-    -- The unchecked nodes in between: never below the lower of their neighbours' ground. No probes of
-    -- their own; only a loose neighbour's reading taken right beside this node counts (a pinned end's
-    -- reading is stale).
+    -- The unchecked nodes in between: never below the lower of their neighbours' ground, read only from a loose
+    -- neighbour right beside it (a pinned end's reading is stale)
     local function groundBeside(other, p)
         if other.pinned then return nil end
         local g = other.ground
@@ -853,9 +815,7 @@ function Rope.ApplyWorldCollision(rope, dt)
             local za, zb = groundBeside(nodes[i - 1], p), groundBeside(nodes[i + 1], p)
             local floorZ = za
             if zb and (not floorZ or zb < floorZ) then floorZ = zb end
-            -- Sagging well below both its neighbours, with nothing beside it to go by (a slack rope folded up, its
-            -- neighbours held up off the ground found none within their probes' reach): a probe of its own. (It sank
-            -- 25 cm into the ground and leapt out a frame later, again and again, 5 Dec.)
+            -- Sagging well below both its neighbours with no ground beside it to go by: a probe of its own
             if not floorZ and p.z < math.min(nodes[i - 1].position.z, nodes[i + 1].position.z) - SAG_PROBE then
                 local hit, hz = groundUnder(node, p.x, p.y, p.z, flags, ignoreNear(anchors, p), r)
                 if hit then floorZ = hz end

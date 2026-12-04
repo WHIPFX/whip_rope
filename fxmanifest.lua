@@ -15,11 +15,11 @@ shared_script 'shared/settings.lua'   -- the pulling and item settings as a page
 client_scripts {
     '@whip_core/lib/cost.lua', -- timers for whip_core's /whipcost
     'client/state.lua',        -- the state every client file shares
-    'client/physics.lua',      -- how the rope moves, and its pull on what it is tied to (the classic engine)
+    'client/physics.lua',      -- how the rope moves, and its pull on what it is tied to (the Verlet engine)
     'client/xpbd.lua',         -- the XPBD engine: the rope and what it pulls solved together (Physics.Solver)
     'client/collision.lua',    -- the ground, walls, people walking through it, explosions
     'client/contact.lua',      -- ropes against each other
-    'client/classic.lua',      -- the three engines; Classic is main's own rope, from client/classic/ (files, below)
+    'client/classic.lua',      -- the three engines; Classic runs from client/classic/ (files, below)
     'client/mesh.lua',         -- the rope's model pieces, and GTA's own rope along them
     'client/visuals.lua',      -- the rope's look, and someone hanging off it
     'client/hang_ragdoll.lua', -- someone hanging off it as a ragdoll (Config.PlayerHang.Style)
@@ -42,8 +42,7 @@ server_scripts {
     'server/director.lua', -- the Director's rope cards
 }
 
--- the item's picture; and the Classic engine's files (main 1.0.2's own physics, collision and contact), read and run by
--- client/classic.lua in a table of their own rather than as scripts here
+-- the item's picture, and the Classic engine's files (run by client/classic.lua, not as scripts)
 files {
     'html/img/items/*.webp',
     'client/classic/*.lua',
@@ -53,4 +52,4 @@ files {
 data_file 'DLC_ITYP_REQUEST' 'stream/whip_rope_seg.ytyp'
 
 dependencies { 'whip_core' }
-whip_requires '1.6.2'   -- the whip_core it is built for: the setup report flags an older one
+whip_requires '1.6.2'   -- the least whip_core version (the setup report flags an older one)

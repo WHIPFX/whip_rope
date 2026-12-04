@@ -1,12 +1,8 @@
---[[
-    whip_rope — THE TESTS (plain Lua 5.4: lua54 tests/run.lua [name ...])
-
-    Each scenario builds a little world with tests/harness.lua and steps the rope's real client files through it, then
-    checks what came out against physics (weights, forces, speeds) or against what it must never do (NaN, a node
-    flung off, a rope through the ground). Most run with both engines; the checks are for XPBD, classic's numbers are
-    printed beside them for comparison. `lua54 tests/run.lua classic_unchanged` compares this branch's classic engine
-    with another copy of the resource (ROPE_BASE=<dir>, e.g. a checkout of main): the same steps, the same numbers.
-]]
+-- whip_rope tests (plain Lua 5.4): lua54 tests/run.lua [name ...]
+-- Each test builds a little world with tests/harness.lua, steps the rope's real client files through it and checks
+-- the result against physics (weights, forces, speeds) or what must never happen (NaN, a node flung off, a rope
+-- through the ground). Most run both engines: XPBD is checked, classic's numbers are printed beside it.
+-- classic_unchanged compares the classic engine with another copy of the resource (ROPE_BASE=<dir>).
 
 package.path = (arg[0]:gsub('[\\/][^\\/]*$', '')) .. '/?.lua;' .. package.path
 local H = require('harness')
@@ -190,9 +186,7 @@ test('tow_car', function()
 end)
 
 test('parked_slack', function()
-    -- Two parked cars on a slack rope: the rope only lies there. Nothing is pushed, so neither car wakes or has its
-    -- handbrake let off (the jelly rope seen in game: XPBD pushed both every frame, the handbrakes came off, and the
-    -- cars and the rope rocked for ever)
+    -- Two parked cars on a slack rope: the rope lies still, neither car is pushed, and both handbrakes stay on.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine)
@@ -243,8 +237,8 @@ local function truck(engine, snagged, seconds)
 end
 
 test('truck_snag_and_tow', function()
-    -- What was seen in game with XPBD's first settings: against a snagged truck the car stopped dead (the rope a chain),
-    -- and the free truck was dragged like a toy. Classic is the baseline: XPBD near it.
+    -- A weak car against a snagged truck, and towing it free: XPBD's car is held back, not stopped dead, and the
+    -- truck towed no lighter than classic's (the baseline).
     local r = {}
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         r[engine] = { snag = truck(engine, true, 6.0), tow = truck(engine, false, 8.0) }
@@ -268,10 +262,8 @@ test('truck_snag_and_tow', function()
 end)
 
 test('taut_straight', function()
-    -- A car towing a car: how far the middle of the taut rope sits below the straight line between its ends, and how
-    -- fast it moves up and down. Seen in game (3 Dec): XPBD's taut rope waved like jelly. Its links took the span as
-    -- their length, carried no pull, sagged, and sagged anew with every change in the span (here: 0.76 m/s up and down,
-    -- twice classic's). Now they carry the pull at their own length.
+    -- A car towing a car: how far the middle of the taut rope sits below the line between its ends, and how fast it
+    -- moves up and down. XPBD's is no wavier than classic's.
     local wave = {}
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
@@ -299,10 +291,8 @@ test('taut_straight', function()
 end)
 
 test('taut_settles', function()
-    -- A rope pulled taut between two posts, at the game's frame rates (seen in game, 3 Dec: a rope made taut between two
-    -- parked cars, and one held far past its length by a strong car, kept waving; at one substep a frame the passes all
-    -- ran from one end, and alternating them made the rope flicker). Its nodes once settled, and how fast the bounce
-    -- of being pulled taut dies, against classic's.
+    -- A rope pulled taut between two posts, at the game's frame rates: it lies still once settled, and the bounce of
+    -- being pulled taut dies as fast as classic's.
     local function bounce(engine, stretch, fps)
         H.reset()
         H.config(engine)
@@ -341,9 +331,8 @@ test('taut_settles', function()
 end)
 
 test('people_push', function()
-    -- People walking through a rope push it; someone standing on it does not, nor someone sitting in a car (the car is
-    -- what the rope meets). Each against the same run with nobody there (the rope is still settling), and what each
-    -- costs a step in game calls over that (a driver beside the rope cost seven a step, for a push that cannot happen).
+    -- People walking through a rope push it; someone standing on it does not, nor someone sitting in a car. Each is
+    -- compared with the same run with nobody there, with what it costs a step in game calls.
     local COUNTED = { 'GetEntityVelocity', 'IsPedRagdoll', 'DoesEntityExist', 'IsEntityDead', 'GetEntityCoords',
         'GetPlayerFromServerId', 'GetPlayerPed' }
     local function run(engine, kind)
@@ -402,12 +391,8 @@ test('people_push', function()
 end)
 
 test('braked_truck', function()
-    -- What the game showed (3 Dec): a strong car on a rope to a parked Benson. GTA holds a parked truck on its brakes
-    -- (about 8 m/s², whatever its handbrake), and classic, rightly, cannot move it. XPBD's first version solved the
-    -- truck as a free mass: the rope ran past its hard stop, the solve threw ever bigger kicks (3 billion N read), the
-    -- truck was dragged and the car spun out. Now: the truck stays, the pull stays within its ceiling, the rope within
-    -- its hard stretch (a car hitting it fast runs a little past: never further than classic's), and the car is held
-    -- back, never flung.
+    -- A strong car on a rope to a 7 t truck held on its brakes: the truck stays, the pull stays within its ceiling, the
+    -- rope stretches no further than classic's, and the car is held back, never flung.
     local classicLongest = nil
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
@@ -564,9 +549,8 @@ test('ground_drag', function()
 end)
 
 test('performance', function()
-    -- A rope between posts, stepped as the game steps it at 60 and at 300 fps (the game seen on 3 Dec ran at about 300:
-    -- XPBD cut every step into 8 substeps whatever its length, 2400 a second, and cost more than classic). Now a step's
-    -- substeps follow its length: the cost a second stays put whatever the frame rate.
+    -- A rope between posts stepped at 60 and 300 fps: XPBD's substeps follow the step's length, so at 300 fps it costs
+    -- less than classic.
     local perSecond = {}
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         perSecond[engine] = {}
@@ -677,10 +661,8 @@ end)
 
 --- A rope (b) between two cars held up in the air, falling across another (a) stretched between two fixed points
 --- 100 m up: does `a` catch `b`, and the cars hang either side of it? (Ropes taking each other's weight.)
---- { caught (b on a, both cars above 80 m, HOLD_S after they were let go), heldFor (s from the let-go until b first
---- left a, or the cars fell below 80 m), z1, z2, apart (m between the cars' heights then), lowestA }
---- (Held for good in neither engine here: the two cars swing in under the crossing and through each other, which GTA's
---- cars, colliding, never do; b slips off a soon after. The game's test, whip_test's rope module, watches the rest.)
+--- { caught (b on a, both cars above 80 m, CATCH_HOLD_S after they were let go), heldFor (s from the let-go until b
+--- first left a, or the cars fell below 80 m), z1, z2, apart (m between the cars' heights then), lowestA }
 local CATCH_HOLD_S = 4.0
 local function catch(engine)
     H.reset()
@@ -715,10 +697,8 @@ local function catch(engine)
 end
 
 test('catch_falling_cars', function()
-    -- A rope hung between two cars, falling across a rope stretched between two points in the air, is caught by it, and
-    -- the cars hang either side. XPBD pulled along the straight line between its ends: the two cars hanging side by side
-    -- are close together, the rope read as slack, and they fell. Classic, as on main, is said and not checked: a car feels
-    -- half of each push it hands (GTA's, modelled here: client/physics.lua), and in game, as here, they tear through.
+    -- A rope hung between two cars falls across a rope stretched in the air: it is caught, and the cars hang level either
+    -- side. XPBD is checked; classic's cars tear through, as in game, and are only printed.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local r = catch(engine)
         print(('  %-7s %s s after the let-go: cars at %s / %s m (rope a 100 m up, its lowest %s), %s m apart; held %s s: %s'):format(
@@ -735,11 +715,8 @@ test('catch_falling_cars', function()
 end)
 
 test('tank_chain', function()
-    -- Seen in game (4 Dec): a tank towing 8 parked cars in a line, each tied to the one ahead. XPBD pulled the first car
-    -- with 30 kN and no more (its ceiling, on the lighter of the two: the car), the second rope held it back as hard,
-    -- nothing moved down the line, and the hard stop could not hold a tank (capped as a car's force): the tank's rope
-    -- stretched 700%. Now, as classic: other ropes pulling a car back add to what may pull it, and the hard stop takes
-    -- up to its acceleration from whatever it slows; at the hard stop the rope drags what it is tied to like a chain.
+    -- A tank towing 8 parked cars in a line, each tied to the one ahead: the pull passes down the line, and the tank's
+    -- rope never stretches without end.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
@@ -777,9 +754,8 @@ test('tank_chain', function()
 end)
 
 test('tank_held_by_ground', function()
-    -- Seen in game (5 Dec): a tank pulling a car that was also tied to the ground strolled on, dragging the car, and the
-    -- rope to the ground stretched for ever. A car held so (or the end of a line of cars, the last tied to the ground) is
-    -- an anchor to the tank's rope's hard stop: the tank is stopped, and every rope stays at its hard stop.
+    -- A tank pulling a car (or a line of three) whose last is tied to the ground: the tank is held, and every rope
+    -- stays at its hard stop.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         for _, line in ipairs({ 1, 3 }) do
             H.reset()
@@ -823,16 +799,15 @@ test('tank_held_by_ground', function()
 end)
 
 -- ============================================================================
--- FOUND BY THE SWEEP (5 Dec: scenarios run offline looking for what breaks). XPBD checked, classic printed.
+-- HARD CASES (XPBD checked, classic printed)
 -- ============================================================================
 
 -- A rope's way along its nodes, as a share past its length
 local function stretchOf(r) return H.length(r) / H.natural(r) - 1 end
 
 test('ropes_share_a_car', function()
-    -- Several ropes from a tank to a car tied to the ground: each rope counted the whole of the rope to the ground
-    -- holding the car back, and with three or more the car tore free (the ground rope 62% to 320%), and their hard stops
-    -- added up on the car (290 m/s²). The ropes on one car are settled together now.
+    -- Several ropes from a tank to a car tied to the ground: the rope to the ground holds, and their hard stops never
+    -- add up to a kick on the car.
     for _, n in ipairs({ 3, 5 }) do
         for _, engine in ipairs({ 'verlet', 'xpbd' }) do
             H.reset()
@@ -865,8 +840,7 @@ test('ropes_share_a_car', function()
 end)
 
 test('car_between_posts', function()
-    -- A car tied to two posts on either side, both ropes stretched past their hard stop: it buzzed, then crept to and fro
-    -- (each rope read the other's pull of the step before). It sits still.
+    -- A car tied to two posts on either side, both ropes stretched past their hard stop: it sits still.
     for _, sides in ipairs({ { 11.8, 11.8 }, { 12.5, 10.5 } }) do
         for _, engine in ipairs({ 'verlet', 'xpbd' }) do
             H.reset()
@@ -886,8 +860,7 @@ test('car_between_posts', function()
 end)
 
 test('breaking_counts_the_hard_stop', function()
-    -- A tank driven off a post on a rope that breaks (at 120 kN): its hard stop held the tank, its pull alone read 50 kN,
-    -- and it never snapped. What goes through the hard stop counts.
+    -- A tank driven off a post on a rope that breaks at 120 kN snaps it: what goes through the hard stop counts.
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false, ['Xpbd.Breaking'] = true, ['Xpbd.BreakAt'] = 120000.0 })
     local tank = H.addVehicle({ pos = vec(0, 9, 0.7), driver = true, targetSpeed = 15, engine = 4.0, mass = 60000, netId = 1 })
@@ -905,8 +878,7 @@ test('breaking_counts_the_hard_stop', function()
 end)
 
 test('hand_far_lets_go', function()
-    -- A hand holding a rope to a parked car jumps 30 m (a teleport, a fall): it never let go, the rope closing as the
-    -- car crept toward it, and towed the car on a rope over 400% long. Past the hard stretch a hand lets go.
+    -- A hand holding a rope to a parked car jumps 30 m (a teleport, a fall): past the hard stretch it lets go.
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false })
     H.world.handPos = vec(0, 0, 1.2)
@@ -924,8 +896,8 @@ test('hand_far_lets_go', function()
 end)
 
 test('let_go_springs_back', function()
-    -- Let go at its grip behind a car driving off, the rope's end leapt 2.8 m in one frame. It springs back at no more
-    -- than MAX_NODE_SPEED past the car's speed.
+    -- Let go at its grip behind a car driving off, the rope's end springs back at no more than MAX_NODE_SPEED past the
+    -- car's speed: no leap.
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false })
     H.world.handPos = vec(0, 0, 1.2)
@@ -945,8 +917,7 @@ test('let_go_springs_back', function()
 end)
 
 test('fast_helicopter', function()
-    -- A car under a helicopter at 55 m/s: every node was held to 40 m/s, the rope trailed behind, pulled the car back and
-    -- down, and read 90% long. No node goes 40 m/s faster than the rope's ends now.
+    -- A car under a helicopter at 55 m/s: no node goes more than 40 m/s faster than the rope's ends, so the rope keeps up.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
@@ -970,8 +941,7 @@ test('fast_helicopter', function()
 end)
 
 test('tow_at_15_fps', function()
-    -- At 15 fps (four steps a frame) the rope's ends read four times their speed in the first step and none in the
-    -- rest; its nodes were let run with the first, and the towed car was flung to 25 m/s. Towed as at 60 fps now.
+    -- A tow at 15 fps (four steps a frame): the towed car keeps up and is never flung.
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false })
     local a = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 15, engine = 6.0, netId = 1 })
@@ -985,9 +955,8 @@ test('tow_at_15_fps', function()
 end)
 
 test('rope_dragged_over_lying_ropes', function()
-    -- Ropes taking each other's weight: a car dragging a rope across eight ropes lying tied on the ground caught them
-    -- all and stretched them double (their crossings held, and their slide taken away however lightly they pressed).
-    -- Only a rope draped over another holds there now, and the slide is taken away by friction.
+    -- Ropes taking each other's weight: a car drags a rope across eight ropes lying tied on the ground, and it slides
+    -- over them (only a rope draped over another holds there).
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = true, ['RopeContact.Carry'] = true })
     local lying = {}
@@ -1008,8 +977,7 @@ test('rope_dragged_over_lying_ropes', function()
 end)
 
 test('bundled_ropes', function()
-    -- Twenty ropes from a tank to a car, side by side: every link of each against every link of the others near it, every
-    -- step, 56 ms a frame offline. Ropes tied to the same two things are not held against each other.
+    -- Twenty ropes from a tank to a car, side by side: ropes tied to the same two things are not held against each other.
     H.reset()
     H.config('xpbd', { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = true })
     local tank = H.addVehicle({ pos = vec(0, 8, 0.7), driver = true, targetSpeed = 6, engine = 4.0, mass = 60000, netId = 1 })
@@ -1032,8 +1000,7 @@ test('bundled_ropes', function()
 end)
 
 test('folded_rope_on_the_ground', function()
-    -- A slack rope folded up on the ground behind a car pulling away at 240 fps: a node between two probed ones, its
-    -- neighbours held up off the ground out of their probes' reach, sank 25 cm into it and leapt out, again and again.
+    -- A slack rope folded up on the ground behind a car pulling away at 240 fps: no node sinks into the ground.
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         H.reset()
         H.config(engine, { ['Drag.Enabled'] = false })
@@ -1255,9 +1222,8 @@ test('bench', function()
     check(base and base.frames > 10, 'the baseline ran')
 end)
 
--- Classic and Verlet on this branch against another copy of the resource (ROPE_BASE, main): same world, same numbers.
--- Classic is main's own code, so it must match to the last digit; Verlet's changes are in what this trace does not
--- touch (rope on rope, the ground's corner cases, the sweep's fixes), so it matches here too.
+-- Classic and Verlet against another copy of the resource (ROPE_BASE, main): the same trace to the last digit. Verlet's
+-- changes (rope on rope, the ground's corner cases) are outside what the trace touches, so it matches too.
 test('classic_unchanged', function()
     local base = os.getenv('ROPE_BASE')
     if not base then

@@ -1,48 +1,16 @@
 --[[
-    whip_rope — THE XPBD ROPE (Config.Physics.Solver = 'xpbd'; docs/xpbd.md)
-
-    The rope itself solved by extended position-based dynamics: each step is cut into substeps of about 1/60 s over
-    Xpbd.Substeps (so the cost and the feel are the same at 30 fps and at 300), and in each every constraint is met
-    once, each with its own compliance (1 / stiffness). Its weight, its swing, its stretch, a hand, a post and a player
-    hanging off it all come out of that one solve.
-
-    THE ENDS are held where GTA has them, swept smoothly across the step from where they were: a spot, a post, a frozen
-    prop, a hand (which pulls with at most Xpbd.Grip), a car or a prop. A CAR OR PROP IS NOT A PLAIN MASS TO THE ROPE:
-    GTA gives it brakes, tyres and an engine the rope cannot see. Solved as plain masses (the first version) a parked
-    truck's brakes held it while the solve expected it to roll, the rope ran past its hard stop, and the solve threw
-    ever bigger kicks: a braked truck dragged along, the car spun out by its tie point. So GTA moves them, and the rope
-    pulls them with a force, as classic does:
-
-    THE PULL between the two ends, from how far apart they are and how fast that changes, is classic's (Rope.ElasticPull
-    × Coupling.BaseMass and its damping, at their defaults): RatedPull at Stretch of its length, in a straight line up
-    to there, then StiffPull more for every metre past it; a damper of PullDamping newtons for each m/s they open or
-    close (a quarter of it while they open); springing back, only Rebound of its easy stretch's pull and StiffRebound of
-    what is past it. ONE PULL FOR BOTH ENDS, within the rope's ceiling: the ropes on each car or prop settled together
-    so that all told they move it at most MaxAcceleration on it (and its own most): a rope alone between two things gets
-    the lower of their two; a hand's grip when a hand holds an end. It is handed to each car or prop this game moves
-    (Rope.Phys.push) once the rope is taut and pulls with MinPull or more. PAST ITS HARD STRETCH (Xpbd.HardStretch, or
-    a resource's opts.maxStretch) a backstop takes the speed they open at out of the two, by what each weighs (a still
-    one holds), the pull and it together at most half as much again as the ceiling. Every rope's ends are done together,
-    once every rope has stepped (X.EndsAll): see THE ENDS OF EVERY ROPE, TOGETHER.
-
-    THE CONSTRAINTS, every substep (the rope's own):
-      links    each link resists stretching with the rope's compliance (link length / EA, EA as stiff as the pull curve
-               is at the present stretch) and squashing only a little (a rope, not a rod). At their own length: taut
-               between two held ends they carry the rope's pull, so it lies straight;
-      bend     (Xpbd.Bend > 0) a pair of links resists folding, for a stiff cable or a hose;
-      reach    (while someone hangs off it) no node further from a held end than the rope between them at its present
-               stretch (with the rope's give), nor past its hard stretch: it carries the heavy node to the ends;
-      damping  between each pair of neighbouring nodes, Xpbd.Damping of how they move apart per 1/60 s, every way.
-
-    Shared with classic: the node format (position, previousPosition, pinned), so ropes switch engine in place; where
-    the ends are (Rope.AnchorThisFrame); who moves what (the network owner); collision; ropes against each other; sync.
+    whip_rope: the XPBD rope (Config.Physics.Solver = 'xpbd'; docs/xpbd.md)
+    Each step is cut into substeps of about 1/60 s; each substep meets every constraint once with its own compliance:
+    links, bend, reach (while someone hangs off it) and damping. Held ends are swept across the step to where GTA has
+    them. GTA moves cars and props (it gives them brakes and tyres the rope cannot see): the rope pulls them with a
+    force, settled with every other rope on the same thing, and a backstop past its hard stretch.
 ]]
 
 Rope.Xpbd = {}
 local X = Rope.Xpbd
 local REF_DT = Rope.Const.REF_DT
 local SQUASH = 0.3            -- the share of a squash met each substep (a rope, not a rod)
-local MAX_NODE_SPEED = 40.0   -- m/s: no node is faster than the rope's ends between them (a snap-back stays on screen)
+local MAX_NODE_SPEED = 40.0   -- m/s: the most a node goes past its ends' speed (a snap-back stays on screen)
 local MIN_BODY_KG = 50.0      -- the lightest a body counts as (classic's floor too)
 local OPENING_DAMPING = 0.25  -- the share of PullDamping while the ends open (classic's Coupling.YankAbsorb)
 local MAX_DAMPING_BOOST = 1.5 -- the damper adds at most half the pull again (classic's Coupling.MaxDampingBoost)
@@ -68,17 +36,15 @@ end
 
 --- Is the XPBD engine the one in use?
 function X.On()
-    -- (client/classic.lua's Rope.Engine: one reading of the setting for all three engines)
+    -- client/classic.lua's Rope.Engine reads the setting for all three engines
     if Rope.Engine then return Rope.Engine() == 'xpbd' end
     return Config.Physics ~= nil and Config.Physics.Solver == 'xpbd'
 end
 
---- The settings, read each step (the settings page changes them live), with their defaults. One table, filled afresh
---- each time (a new one every step was the most of what this engine left for Lua's collector).
+--- The settings with their defaults, read once a frame into one reused table (the settings page changes them live).
 local current = {}
 local currentFrame = -1
 local function settings()
-    -- Once a frame: every rope and every step in it reads the same (the settings page's change shows the next frame)
     if currentFrame == Rope.Frame then return current end
     currentFrame = Rope.Frame
     local c = Config.Xpbd or {}
@@ -104,7 +70,7 @@ local function settings()
 end
 X.Settings = settings
 
---- The rope's pull (N) at `x` metres past its length `L` (see the header).
+--- The rope's pull (N) at `x` metres past its length `L`: RatedPull at Stretch of `L`, then StiffPull per metre more.
 local function pullAt(cfg, x, L)
     local give = math.max(L * cfg.stretch, 0.01)
     if x <= give then return cfg.ratedPull * x / give end
@@ -112,30 +78,22 @@ local function pullAt(cfg, x, L)
 end
 X.PullAt = pullAt
 
---- EA (N: the force that would stretch it by all its length) as stiff as the curve is at `x` metres past `L`: the
---- curve's secant, so a constraint with compliance length / EA pulls with pullAt(x) at that stretch.
+--- EA (N) at `x` metres past `L`: the curve's secant, so a constraint with compliance length / EA pulls pullAt(x).
 local function stiffnessAt(cfg, x, L)
     local give = math.max(L * cfg.stretch, 0.01)
     if x <= give then return cfg.ratedPull / give * L end
     return pullAt(cfg, x, L) / x * L
 end
 
---- How many substeps a step of `dt` is cut into: Xpbd.Substeps a 1/60 s, to the nearest, at least one (a step at 300
---- fps is a fifth of 1/60 s: one substep, not eight; each substep is within half as long again of the length Substeps
---- gives). Without dt: Xpbd.Substeps. client/contact.lua runs them one at a time.
+--- How many substeps a step of `dt` is cut into: Xpbd.Substeps per 1/60 s, rounded, at least one.
 function X.Passes(dt)
     local per = math.floor(math.max(1, math.min(64, num(Config.Xpbd and Config.Xpbd.Substeps, 8))))
     if not dt or dt <= 0 then return per end
     return math.max(1, math.min(64, math.floor(per * X.StepTime(dt) / REF_DT + 0.5)))
 end
 
--- THE SOLVE'S STEP TIME, EASED. A game's frame times jitter (one 3.6 ms, the next 4.4), and with one pass of each
--- constraint a substep the solve is a little softer the longer its substep: a taut rope's sag changed with every frame's
--- time, and a rope taut between two parked cars buzzed (in game, 3 Dec: its nodes 0.3 to 0.9 m/s frame to frame, a
--- few millimetres up and down; offline, still posts, 0 m/s at a steady 264 fps and 0.3 to 0.45 m/s with a game's
--- jitter). The solve steps each frame by an eased time instead: EASE of the way to the frame's own each frame, never
--- more than STEP_BAND from it, the same for every rope that frame (ropes against each other step together). The rope
--- still steps every frame, its ends where they are now, and keeps to real time on average.
+-- The solve's step time, eased: frame times jitter and the solve is softer the longer its substep, so a taut rope would
+-- buzz. Each frame it steps EASE of the way to the frame's time, within STEP_BAND of it, the same for every rope.
 local EASE, STEP_BAND = 0.1, 0.5
 local easedDt, easedFrame, easedFrom = nil, -2, nil
 
@@ -143,8 +101,7 @@ local easedDt, easedFrame, easedFrom = nil, -2, nil
 function X.StepTime(dt)
     local frame = Rope.Frame or 0
     if frame == easedFrame then
-        -- (Every step of a frame is as long: main.lua cuts it evenly. One of another length the same frame is a tool's
-        -- or a test's question: as it comes, the eased time left alone.)
+        -- A step of another length in the same frame (a tool's or a test's): as it comes
         if dt == easedFrom then return easedDt end
         return dt
     end
@@ -154,15 +111,14 @@ function X.StepTime(dt)
         local lo, hi = dt / (1.0 + STEP_BAND), dt * (1.0 + STEP_BAND)
         if e < lo then e = lo elseif e > hi then e = hi end
     else
-        e = dt   -- (the first step, or after frames without one: as it comes)
+        e = dt   -- the first step, or after a gap: as it comes
     end
     easedDt, easedFrame, easedFrom = e, frame, dt
     return e
 end
 
--- The per-rope solve state: rope.xp. Scalar arrays (positions, last positions, speeds, inverse masses) so the inner
--- loops never build a vector; read from the nodes as a solve starts and written back as it ends (client/contact.lua
--- runs one substep at a time, moving nodes between them).
+-- The per-rope solve state (rope.xp): scalar arrays so the inner loops never build a vector, read from the nodes as a
+-- solve starts and written back as it ends.
 
 local function stateOf(rope)
     local n = #rope.nodes
@@ -206,7 +162,7 @@ end
 
 -- THE ENDS
 
---- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs, as classic)?
+--- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs)?
 local function settled(rope, which, now)
     local K = Rope.EndKey[which]
     local endType = rope[K.Type]
@@ -240,12 +196,10 @@ local function setupEnd(rope, s, k, which, dt, now)
     local entity, mass, isVehicle = P.bodyOf(rope, which)
     if entity then P.trackStill(rope, which, anchor) end
 
-    -- A body: this game moves it and the rope may pull it (tied long enough). A wedged one stays a body: GTA keeps it
-    -- where it is however the rope pulls.
+    -- A body: this game moves it and the rope may pull it (tied long enough); a wedged one stays a body
     local body = entity ~= nil and cpl.Enabled ~= false and P.weMove(entity) and settled(rope, which, now)
-    -- A car driven away from a rope with a hard length whose other end is an anchor (a pump on its island) is never
-    -- held: the pump's own watch tears it away at its stretch (as classic). (The other end looked at only for such a
-    -- rope.)
+    -- A car driven away from an anchor on a rope with a hard length (a pump on its island) is never held: the pump
+    -- tears away instead
     if body and isVehicle and rope.opts and rope.opts.maxStretch then
         local other = which == 'origin' and 'tail' or 'origin'
         local otherAt = P.anchorThisFrame(rope, other)
@@ -256,7 +210,7 @@ local function setupEnd(rope, s, k, which, dt, now)
         end
     end
 
-    -- Where it is now (another game's thing: where it is by now; X.Begin then puts it on the line the two games share)
+    -- Where it is now (another game's thing: where it is guessed to be by now)
     local target = anchor
     e.otherGame = false
     if entity and not P.weMove(entity) then
@@ -284,7 +238,7 @@ function X.Begin(rope, dt)
     local s = stateOf(rope)
     local cfg = settings()
     if rope.engine ~= 'xpbd' then
-        -- Switched from classic: its spring and its snap-back's energy are classic's own
+        -- Switched from another engine: its spring and snap-back state are not ours
         rope.engine = 'xpbd'
         rope.originSmoothedForce, rope.tailSmoothedForce = 0, 0
         rope.storedEnergy, rope.isSnapBackActive = 0, false
@@ -306,12 +260,8 @@ function X.Begin(rope, dt)
     cost = WhipCost.start()
     setupEnd(rope, s, 1, 'origin', dt, now)
     setupEnd(rope, s, 2, 'tail', dt, now)
-    -- How fast the rope as a whole goes: its held ends' speed between them. No node goes MAX_NODE_SPEED faster than that
-    -- (a cap on its own speed held a rope under a helicopter at 55 m/s to 40: it trailed behind, pulled the car under
-    -- it back and down, and read 90% stretched, 5 Dec).
-    -- (A car or prop's own speed, as GTA has it: how far its end moved this step says nothing in a frame of several
-    -- steps, four times its speed in the first at 15 fps and none in the rest, and the rope's nodes were let run
-    -- with the first and a towed car was flung, 5 Dec. A hand or a post: as it moved.)
+    -- How fast the rope as a whole goes: the mean of its held ends' speeds (no node goes MAX_NODE_SPEED faster). A car
+    -- or prop's speed as GTA has it (its end moves only in a frame's first step); a hand or a post as it moved.
     do
         local fx, fy, fz, held = 0.0, 0.0, 0.0, 0
         for k = 1, 2 do
@@ -366,8 +316,7 @@ function X.Begin(rope, dt)
         end
     end
 
-    -- Two games: this game's body at one end, the other game's thing at the other. Both games pull along the line
-    -- halfway between what each sees (classic's sharedSpan), so the far end is put on that line.
+    -- Two games: the far end is put on the line halfway between what each game sees (Rope.Phys.sharedSpan)
     local e1, e2 = s.ends[1], s.ends[2]
     for k = 1, 2 do
         local mine, theirs = s.ends[k], s.ends[3 - k]
@@ -391,8 +340,7 @@ function X.Begin(rope, dt)
     s.gripCap = cfg.grip * s.h * s.h
     s.substep = 0
     s.hang = hang
-    -- The ends where this step starts them (the rest are where they were). The arrays are the nodes now: the solve
-    -- need not read them again unless something moves them first.
+    -- The ends where this step starts them; the arrays now match the nodes, so the solve need not read them again
     for k = 1, 2 do
         local i = s.ends[k].idx
         if s.ends[k].role ~= 'loose' then nodes[i].position = vector3(x[i], y[i], z[i]) end
@@ -401,9 +349,9 @@ function X.Begin(rope, dt)
     WhipCost.stop('rope: step, solver', cost)
 end
 
--- One distance constraint between i and j (unilateral: only `rest` or more apart, unless squash > 0), met once with
--- compliance `alpha`. `grip` (a hand's): { left = what the hand may still pull with this substep }, shared by every
--- constraint on it. Returns the multiplier used (negative: pulling together) and the direction i -> j.
+-- One distance constraint between i and j (only `rest` or more apart, unless squash > 0), met once with compliance
+-- `alpha`. `grip` (a hand's): { left = what it may still pull with this substep }. Returns the multiplier (negative:
+-- pulling together) and the direction i -> j.
 local function distance(s, i, j, rest, alpha, squash, grip)
     local x, y, z, w = s.x, s.y, s.z, s.w
     local dx, dy, dz = x[j] - x[i], y[j] - y[i], z[j] - z[i]
@@ -434,8 +382,7 @@ local function distance(s, i, j, rest, alpha, squash, grip)
     return dl, dx / d, dy / d, dz / d
 end
 
---- The impulse a constraint put on an end this substep, added to what the end carries (N·s), for its tension. Pulls
---- and pushes alike: the sum is what really went through the end.
+--- Adds the impulse a constraint put on an end this substep (N·s) to what the end carries, for its tension.
 local function onEnd(e, dl, ux, uy, uz, toward, h)
     -- dl < 0 pulls the end toward the rope (`toward` the other node: +1 when the end is the constraint's first node)
     if dl == 0.0 then return end
@@ -474,7 +421,7 @@ local function substep(s, k)
     local e1, e2 = s.ends[1], s.ends[2]
 
     -- The speed from where the last substep left it (ropes against each other may have moved nodes since); then
-    -- gravity on the rope, the air's damping, and on by its speed. One pass over the nodes for both.
+    -- gravity, the air's damping, and on by its speed
     local g = Config.Physics.Gravity
     local gx, gy, gz = g.x * h, g.y * h, g.z * h
     local keep = (Config.Physics.Damping or 0.99) ^ (h / REF_DT)
@@ -514,10 +461,8 @@ local function substep(s, k)
     end
     local grip1, grip2 = e1.grip, e2.grip
 
-    -- How stretched it is now, between two held ends: every constraint is as stiff as the pull curve is at this
-    -- stretch (and the reach below takes it as its length). Its own length along its nodes at the last step's end
-    -- (s.path): draped over another rope its ends are close and the straight line between them said it was slack,
-    -- and its links were as soft as a slack rope's (cars hung from one 30 m under a 10 m rope). Straight, before it has one.
+    -- How stretched it is between two held ends, from its length along its nodes (s.path; straight before it has one),
+    -- so a rope draped over another is not read as slack: every constraint is as stiff as the pull curve at this stretch
     if s.tethered then
         local d = s.path
         if not d then
@@ -528,12 +473,9 @@ local function substep(s, k)
         s.EA = stiffnessAt(cfg, math.max(0.0, d - s.L), s.L)
     end
 
-    -- THE LINKS, at their own length: stretched between two held ends they carry the rope's pull, so a taut rope lies
-    -- straight. (Given the stretch as their length, they carried nothing, sagged, and every change in the span made
-    -- them sag anew: a taut rope waved like jelly.) From both ends inward, a link from each in turn, so neither end is
-    -- favoured in any one pass. (Alternating the way from pass to pass favoured one end each frame at one substep a
-    -- frame, and the rope's error leapt from end to end: it flickered.) The end links count what they pull on their
-    -- end and share a hand's grip; the rest are written out here, for speed.
+    -- THE LINKS, at their own length (so a taut rope carries the pull and lies straight), from both ends inward in
+    -- turn so neither end is favoured. The end links count what they pull on their end and share a hand's grip; the
+    -- rest are written out here, for speed.
     local link = s.link
     local alpha = link / s.EA
     local ah = alpha / (h * h)
@@ -572,10 +514,8 @@ local function substep(s, k)
         end
     end
 
-    -- REACH, while someone hangs off it: no node further in a straight line from a held end than the rope between them
-    -- at the stretch the whole rope has now, with the rope's own give past that (that length over EA), and never past
-    -- its hard stretch (or the present stretch, past that: the ends are where GTA has them). It carries the heavy node
-    -- to the ends instead of through every light node between; a rope with nobody on it needs none (the links hold it).
+    -- REACH, while someone hangs off it: no node further from a held end than the rope between them at its present
+    -- stretch (with the rope's give), nor past its hard stretch. It carries the heavy node straight to the ends.
     local nowK = 1.0 + s.strain
     local hardK = 1.0 + math.max(s.hard, s.strain)
     for _, e in ipairs(s.ends) do
@@ -599,10 +539,8 @@ local function substep(s, k)
         end
     end
 
-    -- DAMPING between each pair of neighbours, Xpbd.Damping of how they move apart per 1/60 s, every way (along the
-    -- link and across it): the rope's own wobble, and an end hanging under a tie point swinging like a pendulum, which
-    -- damping along the link alone never touched (a parked car's rope swung on for ever). Nodes moving together (a rope
-    -- dragged along) are left alone.
+    -- DAMPING between each pair of neighbours, Xpbd.Damping of how they move apart per 1/60 s, along and across the
+    -- link (so a pendulum swing is damped too); nodes moving together are left alone
     if cfg.damping > 0.0 then
         local share = 1.0 - (1.0 - cfg.damping) ^ (h / REF_DT)
         for i = 1, n - 1 do
@@ -615,7 +553,7 @@ local function substep(s, k)
                 local cy = ((y[j] - py[j]) - (y[i] - py[i])) * kk
                 local cz = ((z[j] - pz[j]) - (z[i] - pz[i])) * kk
                 if i == 1 or j == n then
-                    -- (an end: counted on it, within a hand's grip)
+                    -- an end: counted on it, within a hand's grip
                     dampPair(s, i, j, cx, cy, cz)
                 else
                     x[i], y[i], z[i] = x[i] + cx * wi, y[i] + cy * wi, z[i] + cz * wi
@@ -625,9 +563,8 @@ local function substep(s, k)
         end
     end
 
-    -- Let go (an end loose), no node moves MAX_NODE_SPEED faster than its held end in a substep, the constraints'
-    -- corrections and all: the rope springs back over a few frames instead of leaping (its end jumped 2.8 m in one frame
-    -- as a hand let go, 5 Dec). Not while held at both ends: there it held back a rope caught on another, which slid off.
+    -- Let go (an end loose), no node moves MAX_NODE_SPEED faster than its held end in a substep, corrections and all,
+    -- so it springs back over a few frames. Not while held at both ends (it would hold back a rope caught on another).
     if not s.tethered then
         local most = MAX_NODE_SPEED * h
         local mostSq = most * most
@@ -648,9 +585,7 @@ local function substep(s, k)
     s.substep = k
 end
 
---- Substeps `from` to `to` of this step (Rope.StepSolve's parts: client/contact.lua runs them one at a time). The nodes
---- read as it starts, unless the solve's arrays are them already (X.Begin read them and nothing has moved them since;
---- between passes ropes against each other move them), and written back as it ends.
+--- Substeps `from` to `to` of this step: the nodes read first (unless the arrays match them), written back after.
 function X.Solve(rope, from, to)
     local s = rope.xp
     if not s or not s.cfg then return end
@@ -663,9 +598,8 @@ function X.Solve(rope, from, to)
     WhipCost.stop('rope: step, solver', cost)
 end
 
---- The end of the solve: speeds back into the nodes (as Verlet's last positions, so collision and classic read them
---- as they always have), then the ground and the walls. One pass over the nodes: each one's speed, a NaN looked for,
---- a taut rope's swing damped, and its last position written.
+--- The end of the solve: speeds back into the nodes (as Verlet's last positions, which collision reads), then the
+--- ground and the walls.
 function X.World(rope, dt)
     local s = rope.xp
     if not s or not s.cfg then return end
@@ -676,10 +610,9 @@ function X.World(rope, dt)
     local n, h = s.n, s.h
     local x, y, z, px, py, pz, vx, vy, vz = s.x, s.y, s.z, s.px, s.py, s.pz, s.vx, s.vy, s.vz
 
-    -- A TAUT ROPE'S SWING ACROSS ITS LINE (a skipping rope's wave): TAUT_SWING of each node's speed across the line
-    -- between the ends, against the line's own speed there, per 1/60 s. Neighbours move almost together in that wave,
-    -- so the damping between them hardly touched it: a rope made taut, or held taut by a car shaking at the end of it,
-    -- waved up and down for seconds. Only while taut: a slack rope swings, and a rope dragged along is left alone.
+    -- A TAUT ROPE'S SWING ACROSS ITS LINE: TAUT_SWING of each node's speed across the line between the ends, against
+    -- the line's own speed there, per 1/60 s (neighbours move together in that wave, so the pair damping misses it).
+    -- Only while taut: a slack rope swings, and a rope dragged along is left alone.
     local e1, e2 = s.ends[1], s.ends[2]
     local cut, ux, uy, uz, ax, ay, az, bx, by, bz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     if s.tethered then
@@ -698,8 +631,7 @@ function X.World(rope, dt)
     local nodes = rope.nodes
     local fastest = MAX_NODE_SPEED * MAX_NODE_SPEED
     local fvx, fvy, fvz = s.fvx or 0.0, s.fvy or 0.0, s.fvz or 0.0
-    -- THE ROPE'S OWN LENGTH, along its nodes (s.path): how far it is really stretched, straight, draped over another
-    -- rope, or bent round a post. Its pull (X.Ends) and its links' stiffness (the substeps) are worked out from it.
+    -- The rope's own length along its nodes (s.path), however it lies: its pull and its links' stiffness come from it
     local path = 0.0
     for i = 1, n do
         if pending then
@@ -727,8 +659,7 @@ function X.World(rope, dt)
                 wy = wy - (ry - uy * along) * cut
                 wz = wz - (rz - uz * along) * cut
             end
-            -- No faster than MAX_NODE_SPEED past its ends' speed (the constraints' corrections can add to what the
-            -- prediction was capped at)
+            -- No faster than MAX_NODE_SPEED past its ends' speed (the corrections can add to the capped prediction)
             local rx, ry, rz = wx - fvx, wy - fvy, wz - fvz
             local sp = rx * rx + ry * ry + rz * rz
             if sp > fastest then
@@ -751,15 +682,15 @@ end
 
 -- THE PULL
 
---- The pull between the two ends (N) when they are `d` apart and opening at `rate` m/s (closing: below 0): classic's
---- curve, its damper (a quarter of it while opening, at most half the pull again) and its rebound. 0 when slack.
+--- The pull between the two ends (N), `d` apart and opening at `rate` m/s: the curve, a damper (a quarter of it while
+--- opening, at most half the pull again) and the rebound. 0 when slack.
 local function pullOver(cfg, d, L, rate, ceiling)
     local past = d - L
     if past <= 0.0 then return 0.0 end
     local spring = math.min(pullAt(cfg, past, L), ceiling)
     if rate < CLOSING then
-        -- Springing back it gives back Rebound of its easy stretch's pull and StiffRebound of what is past that (both
-        -- within the ceiling), as classic: a rope pulled hard does not throw the car back with it
+        -- Springing back it gives Rebound of its easy stretch's pull and StiffRebound of the rest, so it does not
+        -- throw the car back
         local easy = math.min(spring, cfg.ratedPull)
         spring = easy * cfg.rebound + (spring - easy) * cfg.stiffRebound
     end
@@ -792,26 +723,23 @@ local function lengthAlong(nodes, u0, u1)
     return total + math.sqrt(dx * dx + dy * dy + dz * dz)
 end
 
---- The most the ropes on a car or prop may pull it with, all told (N): MaxAcceleration on it, never less than a car's
---- worth, and its own most (classic's ceiling, per thing: a rope between two takes the lower of theirs, as classic's
---- MaxAcceleration on the lighter of the two).
+--- The most the ropes on a car or prop may pull it with, all told (N): MaxAcceleration on at least a car's worth,
+--- within its own most.
 local function capOf(cfg, e)
     local kg = e.mass
     return math.min(cfg.maxAccel * math.max(BASE_KG, kg), (e.isVehicle and VEHICLE_MOST or PROP_MOST) * kg)
 end
-local PULLED = { x = 0.0, y = 0.0, z = 0.0 }   -- (the way an end is pulled, for Rope.Phys.pullAgainst: no new table)
+local PULLED = { x = 0.0, y = 0.0, z = 0.0 }   -- the way an end is pulled, for Rope.Phys.pullAgainst (reused)
 
---- Is `entity` held where it is, against the way `rope` pulls it (dx, dy, dz), by another rope at its hard stop tied to
---- the ground, or to a thing held so in turn, however far down a line? To this rope's hard stop it is then an anchor, as
---- a post. (A tank pulling a car also tied to the ground yanked the car along at its rope's hard stop, a chain, and the
---- rope to the ground stretched for ever, in game 5 Dec. A line of cars held back only by each other is no anchor: it
---- is dragged, as before.) Each thing is looked at once a question (SEEN, stamped), so a ring of ropes ends.
+--- Is `entity` held against the way `rope` pulls it (dx, dy, dz) by another rope at its hard stop tied to the ground,
+--- or to a thing held so in turn? Then it is an anchor to this rope's hard stop. Each thing is looked at once a
+--- question (SEEN), so a ring of ropes ends.
 local SEEN, seenStamp = {}, 0
 local function heldDown(rope, entity, dx, dy, dz)
     SEEN[entity] = seenStamp
     for _, other in pairs(Rope.System.ropes) do
         local o = other.xp
-        -- (at its hard stop: within HELD_AT of its hard stretch, as the backstop's catch-up keeps it right there)
+        -- at its hard stop: within HELD_AT of its hard stretch
         if other ~= rope and other.simulated ~= false and o and o.tethered and o.path and o.L
             and o.path >= o.L * (1.0 + o.hard * HELD_AT) then
             for k = 1, 2 do
@@ -853,18 +781,17 @@ local function strapLets(rope, e, ux, uy, uz)
         return true
     end
     local ov, mv = GetEntityVelocity(otherEntity), GetEntityVelocity(e.entity)
-    -- (u: from the origin to the tail; the other end's speed toward this one is closing)
+    -- u: from the origin to the tail
     local sign = e.which == 'origin' and 1.0 or -1.0
     local opening = ((ov.x - mv.x) * ux + (ov.y - mv.y) * uy + (ov.z - mv.z) * uz) * sign
     local release = Config.Keep and tonumber(Config.Keep.SplitRelease) or 0.5
     return opening >= -release
 end
 
---- A change in speed (m/s, world axes) handed to a body this game moves: a car pushed as classic pushes it, a prop's
---- speed topped up.
+--- A change in speed (m/s, world axes) handed to a body this game moves: a car pushed, a prop's speed topped up.
 local function give(rope, e, dvx, dvy, dvz)
     if e.isVehicle then
-        -- (whole: a car feels half of an impulse, so it is given twice as much: client/physics.lua)
+        -- whole: a car feels half of an impulse, so it is given twice as much
         Rope.Phys.push(rope, e.which, e.entity, true, dvx, dvy, dvz, true)
     else
         local v = GetEntityVelocity(e.entity)
@@ -872,19 +799,15 @@ local function give(rope, e, dvx, dvy, dvz)
     end
 end
 
--- THE ENDS OF EVERY ROPE, TOGETHER (X.EndsAll, once every rope has taken its step). Each rope's pull is settled with
--- the other ropes on the same cars and props, this step's against this step's: the ropes on a thing may move it at most
--- its cap (capOf) all told; past that, those pulling the way it would go are cut back together until they do, and the
--- ropes holding it the other way are left as they are. Then the hard stops, rope by rope, each seeing what those before
--- it did to the same thing, within one BACKSTOP on each thing a step. (Each rope alone, with the others' pulls of the
--- step before: two ropes the other way on one car fed back on each other, and it buzzed between two posts and then
--- crept; three ropes from a tank each counted all of a rope to the ground holding the car back, and tore it free; and
--- the hard stops of many ropes on one car added up to a kick of 290 m/s²; 5 Dec.)
+-- THE ENDS OF EVERY ROPE, TOGETHER (X.EndsAll, once every rope has stepped). The ropes on a car or prop may move it at
+-- most its cap (capOf) all told: past that, those pulling the way it would go are cut back together, and those holding
+-- it the other way are left as they are. Then the hard stops, rope by rope, each seeing what those before it did to
+-- the same thing, within one BACKSTOP on each thing a step.
 
 local SETTLE_PASSES = 12   -- at most: a pull cut back on one thing changes what the next one down a line takes
 local endsStamp = 0
 local BODY, BODY_LIST, BODY_N = {}, {}, 0      -- [entity] = this step's record of what pulls it; the things in order
-local LIST, ONE = {}, {}                        -- the ropes this step; (X.Ends: a batch of one)
+local LIST, ONE = {}, {}                        -- the ropes this step; X.Ends' batch of one
 local tidyAt = 0
 
 --- This step's record of a car or prop with ropes on it.
@@ -917,13 +840,9 @@ local function measure(rope, s)
     local nodes = rope.nodes
     local e1, e2 = s.ends[1], s.ends[2]
 
-    -- How long the rope runs between its ends: ITS OWN LENGTH along its nodes (s.path, X.World), however it lies,
-    -- straight, draped over another rope, or bent round a post. Each end is pulled the way the rope leaves it (a for
-    -- the origin, b for the tail: toward its node about PULL_ALONG along), and it opens as fast as each end moves away
-    -- from that. (Straight from end to end, a rope draped over another between two cars read as slack, the cars hanging
-    -- side by side; measured over where it rested on the other (rope.wrap), it read slack again the moment the cars
-    -- crashed into each other and bounced it off for a frame, and they fell through. ux, uy, uz: the straight line,
-    -- origin to tail, for the two-games strap.)
+    -- How long the rope runs between its ends: its length along its nodes (s.path), however it lies. Each end is
+    -- pulled the way the rope leaves it (a for the origin, b for the tail: toward its node about PULL_ALONG along), and
+    -- it opens as fast as each end moves away from that. ux, uy, uz: the straight line, origin to tail, for the strap.
     local d, ux, uy, uz, rate = 0.0, 0.0, 0.0, 0.0, 0.0
     local ax, ay, az, bx, by, bz = 0.0, 0.0, 0.0, 0.0, 0.0, 0.0
     if s.tethered then
@@ -940,7 +859,7 @@ local function measure(rope, s)
         local lb = math.sqrt(lx * lx + ly * ly + lz * lz)
         if fa > 1e-3 then ax, ay, az = fx / fa, fy / fa, fz / fa else ax, ay, az = ux, uy, uz end
         if lb > 1e-3 then bx, by, bz = lx / lb, ly / lb, lz / lb else bx, by, bz = -ux, -uy, -uz end
-        -- (each end moving away from where it is pulled opens it)
+        -- each end moving away from where it is pulled opens it
         rate = -(e1.vx * ax + e1.vy * ay + e1.vz * az) - (e2.vx * bx + e2.vy * by + e2.vz * bz)
     end
     s.d, s.rate = d, rate
@@ -952,11 +871,8 @@ local function measure(rope, s)
     if s.hand then raw = math.min(raw, cfg.grip) end
     s.P1, s.P2, s.scaled1, s.scaled2 = raw, raw, false, false
 
-    -- CAUGHT ON ANOTHER ROPE (rope.wrap, with Carry), resting on it away from both ends, it is held where it rests
-    -- (client/contact.lua): each end's side, from the end to where the rope first rests on the other, is a rope of its
-    -- own, its own length, stretch, pull and hard stop. (One pull for both, from the whole length, two cars caught over a
-    -- rope hung either side of it as on a pulley with no friction: once one sank a little and the other rose, nothing
-    -- stopped them, and they hung 2 m apart and more, 5 Dec.)
+    -- CAUGHT ON ANOTHER ROPE (rope.wrap, with Carry) away from both ends: each end's side, up to where it first rests
+    -- on the other, is a rope of its own, with its own length, stretch, pull and hard stop
     s.sides = false
     local w = rope.wrap
     if s.tethered and w and w.firstAlong and w.lastAlong then
@@ -980,10 +896,8 @@ end
 --- What rope `s` pulls its end `k` with, as settled so far.
 local function pullOn(s, k) return k == 1 and s.P1 or s.P2 end
 
---- The pulls settled on each thing: the ropes pulling the way it would go cut back together, until all the ropes on it
---- together move it at most its cap (a rope alone between two things: the lower of their caps, classic's ceiling). A
---- rope cut back on one thing pulls the other end as little (one pull for both ends), which can let the next thing
---- down a line take more: over again until nothing changes.
+--- The pulls settled on each thing: those pulling the way it would go cut back together until all the ropes on it
+--- move it at most its cap. A rope cut back pulls its other end as little, so it repeats until nothing changes.
 local function settlePulls()
     for _ = 1, SETTLE_PASSES do
         local changed = false
@@ -1011,7 +925,7 @@ local function settlePulls()
                         for i = 1, r.n do
                             local s = r.s[i]
                             if s and r.x[i] * nx + r.y[i] * ny + r.z[i] * nz > 0.0 then
-                                -- (one pull for both ends; a rope caught on another, each side its own)
+                                -- one pull for both ends; a rope caught on another, each side its own
                                 if s.sides then
                                     if r.k[i] == 1 then s.P1, s.scaled1 = s.P1 * k, true
                                     else s.P2, s.scaled2 = s.P2 * k, true end
@@ -1047,10 +961,8 @@ local function pullEnds(rope, s, dt)
     local d, rate, hand = s.d, s.rate, s.hand
     local ux, uy, uz = s.ux, s.uy, s.uz
     local ax, ay, az, bx, by, bz = s.ax, s.ay, s.az, s.bx, s.by, s.bz
-    -- ONE PULL FOR BOTH ENDS (a rope pulls each end as hard), within its ceiling: as settled on the things it pulls; a
-    -- rope nothing cut back may pull up to the lower of their caps (its damper too), and a hand within its grip. (Each
-    -- end with its own ceiling, a car stuck at full throttle let the truck at the other end take 122 kN while the car
-    -- felt 30 kN, and the rope flung the car back.)
+    -- ONE PULL FOR BOTH ENDS, within its ceiling: as settled on the things it pulls; a rope nothing cut back may pull up
+    -- to the lower of their caps (its damper too), and a hand within its grip
     local ceiling = s.P1
     if not s.scaled1 then
         local lowest = math.huge
@@ -1061,8 +973,7 @@ local function pullEnds(rope, s, dt)
     if hand then ceiling = math.min(ceiling, cfg.grip) end
     s.ceiling = ceiling
     local pull = d > 1e-3 and pullBetween(s, cfg, d, rate, ceiling) or 0.0
-    -- (A hand holds at its grip, or past the rope's hard stretch whatever it pulls: a player 30 m away from the car at
-    -- the other end, the rope closing as the car crept toward them, never let go, 5 Dec)
+    -- A hand is at its grip when the pull reaches it, or past the rope's hard stretch whatever it pulls
     local atGrip = hand and (pull >= cfg.grip * 0.97 or d > s.L * (1.0 + s.hard))
     if pull > ceiling then pull = ceiling end
     -- Caught on another rope: each side its own pull, within its own ceiling (as settled on the thing at its end)
@@ -1083,7 +994,7 @@ local function pullEnds(rope, s, dt)
         local e = s.ends[k]
         local which = e.which
         local K = Rope.EndKey[which]
-        -- the way this end is pulled (toward the other end, or toward where the rope rests)
+        -- the way this end is pulled (the way the rope leaves it)
         local px, py, pz
         if k == 1 then px, py, pz = ax, ay, az else px, py, pz = bx, by, bz end
         local mine = 0.0
@@ -1099,9 +1010,8 @@ local function pullEnds(rope, s, dt)
                 mine = 0.0
             end
         elseif e.role == 'hand' then
-            -- (A hand: the pull it holds against, for its grip. A post: what the solve put through it, below: its own
-            -- length along its nodes is a little past its length hanging under its own weight, and the curve's pull
-            -- there is no load the posts carry.)
+            -- A hand: the pull it holds against. A post: only what the solve put through it (below), as a rope
+            -- hanging under its own weight reads a little stretched
             mine = onThis
         end
         local tx, ty, tz = e.jx / dt, e.jy / dt, e.jz / dt
@@ -1129,8 +1039,7 @@ local function pullEnds(rope, s, dt)
 end
 
 --- How fast a rope `past` metres past its hard stretch closes back (m/s): HARD_CATCH of it a second, at most
---- HARD_CATCH_MAX, once a frame (per side `which`, caught on another rope). Its ends' speeds are read where GTA has them,
---- once a frame: asked in each of a frame's steps (four at 15 fps), it drew back four times over and flung a towed car.
+--- HARD_CATCH_MAX, once a frame (GTA moves its ends once a frame); per side `which` when caught on another rope.
 local function catchOf(s, past, which)
     local frame = Rope.Frame or 0
     local key = which == 'tail' and 'caughtTail' or (which == 'origin' and 'caughtOrigin' or 'caught')
@@ -1139,8 +1048,8 @@ local function catchOf(s, past, which)
     return math.min(past * HARD_CATCH, HARD_CATCH_MAX)
 end
 
---- One side's hard stop, of a rope caught on another: its side from body end `e` (`dk` long, `Lk` its length, opening
---- at `rk`, pulled the way px, py, pz) against where it rests, as against a post. Answers its force (N).
+--- One side's hard stop, of a rope caught on another: from body end `e` against where it rests, as against a post.
+--- Returns its force (N).
 local function sideStop(rope, s, e, dk, Lk, rk, px, py, pz, dt)
     local hardAt = Lk * (1.0 + s.hard)
     if e.role ~= 'body' or dk <= hardAt then return 0.0 end
@@ -1163,9 +1072,8 @@ local function sideStop(rope, s, e, dk, Lk, rk, px, py, pz, dt)
     return j / dt
 end
 
---- THE BACKSTOP: past its hard stretch the speed the ends open at is taken out of the two, by what each weighs (a
---- still one holds, the moving one takes it all), at most BACKSTOP from each thing a step, all the ropes on it told:
---- a hard stop that is felt, never a kick. Only what this game moves is moved.
+--- THE BACKSTOP: past its hard stretch the speed the ends open at is taken out of the two by mass, at most BACKSTOP on
+--- each thing a step from all the ropes on it. Only what this game moves is moved.
 local function backstop(rope, s, dt)
     local cfg = s.cfg
     local e1, e2 = s.ends[1], s.ends[2]
@@ -1173,7 +1081,7 @@ local function backstop(rope, s, dt)
     local ax, ay, az, bx, by, bz = s.ax, s.ay, s.az, s.bx, s.by, s.bz
     s.stop = 0.0
     if s.sides then
-        -- (caught on another rope: each side its own hard stop, against where it rests)
+        -- caught on another rope: each side its own hard stop, against where it rests
         s.stop = math.max(sideStop(rope, s, e1, s.d1, s.L1, s.rate1, ax, ay, az, dt),
             sideStop(rope, s, e2, s.d2, s.L2, s.rate2, bx, by, bz, dt))
         return
@@ -1182,13 +1090,8 @@ local function backstop(rope, s, dt)
     if not s.tethered or d <= hardAt then return end
     local w1 = e1.role == 'body' and 1.0 / e1.mass or 0.0
     local w2 = e2.role == 'body' and 1.0 / e2.mass or 0.0
-    -- (A still end holds; the one that moves takes it all. So does one another rope at its hard stop holds to the
-    -- ground (anchored): a car tied back to a post is no chain to drag, and the tank pulling it is stopped. An end
-    -- other ropes merely hold back is yanked as any: at its hard stop the rope is a chain, and drags what it is
-    -- tied to, which drags what is tied to that. Held, as classic holds it, a tank towing 8 cars in a line was
-    -- stopped at the first rope's hard stop and the line stalled, 4 Dec.)
-    -- (Held to the ground outranks still: a tank crawling against such a car reads as still, and shared by
-    -- weight the car took the hard stop and was yanked on, 5 Dec.)
+    -- A still end holds and the moving one takes the whole stop; an end another rope holds to the ground counts as
+    -- still first.
     local fix1, fix2 = 0, 0
     if w1 > 0.0 and w2 > 0.0 then
         fix1 = anchored(rope, e1.entity, ax, ay, az) and 2 or e1.still and 1 or 0
@@ -1203,42 +1106,33 @@ local function backstop(rope, s, dt)
     local open = rate
     if r1 then open = open - (r1.dx * ax + r1.dy * ay + r1.dz * az) end
     if r2 then open = open - (r2.dx * bx + r2.dy * by + r2.dz * bz) end
-    -- What is past its hard stretch closes back at HARD_CATCH a second (at most HARD_CATCH_MAX): a driver held there at
-    -- full throttle stays there rather than creep on a frame's worth of its engine every frame (a tank against a car
-    -- tied to the ground crept 5 cm/s, its rope stretching for ever), and a rope pulled long between two moving things
-    -- comes back (a car swinging under a helicopter that stopped dead stayed 110-160% long for seconds); 5 Dec.
+    -- What is past its hard stretch closes back at HARD_CATCH a second (at most HARD_CATCH_MAX), so a driver at full
+    -- throttle holds there rather than creeps, and a rope pulled long comes back
     local catch = catchOf(s, d - hardAt)
     local against = 0.0
     if not hand and (w1 > 0.0) ~= (w2 > 0.0) then
-        -- Against an anchor (one thing to slow): the speed all the ropes' pulls on it this step will open it by, past
-        -- what this rope pulls it back with, is taken out too, so it holds rather than lets it creep a step's worth every
-        -- step (a car held to the ground while a tank pulled it crept on at 0.15 m/s, the tank with it, 5 Dec)
+        -- Against an anchor (one thing to slow): the speed the ropes' pulls on it will open it by this step is taken
+        -- out too, so it holds rather than creeps
         local e, r = e1, r1
         PULLED.x, PULLED.y, PULLED.z = ax, ay, az
         if w2 > 0.0 then e, r, PULLED.x, PULLED.y, PULLED.z = e2, r2, bx, by, bz end
         against = Rope.Phys.pullAgainst(rope, e.entity, PULLED)
         local away = -(r.fx * PULLED.x + r.fy * PULLED.y + r.fz * PULLED.z)
         if away > 0.0 then open = open + away * dt / e.mass end
-        -- (no drawing back against another hard stop holding it to the ground the other way: a car between two posts
-        -- was pulled to and fro by the two)
+        -- No drawing back against another hard stop holding it to the ground the other way (they would see-saw)
         if not anchored(rope, e.entity, PULLED.x, PULLED.y, PULLED.z) then open = open + catch end
     elseif not hand and fix1 == 0 and fix2 == 0 then
         open = open + catch
     end
     if open <= 0.0 then return end
-    -- No thing takes more than BACKSTOP (m/s²) from the hard stops on it, all told: a car's worth on a car, a tank's on a
-    -- tank (capped as a car's force, a tank drove on and the rope stretched for ever, 4 Dec; each rope its own, twenty
-    -- ropes on one car kicked it with 290 m/s², 5 Dec)
+    -- No thing takes more than BACKSTOP (m/s²) from all the hard stops on it in a step
     local room = BACKSTOP * dt
     local j = open / (w1 + w2)
     if r1 then j = math.min(j, math.max(0.0, room - math.sqrt(r1.dx * r1.dx + r1.dy * r1.dy + r1.dz * r1.dz)) / w1) end
     if r2 then j = math.min(j, math.max(0.0, room - math.sqrt(r2.dx * r2.dx + r2.dy * r2.dy + r2.dz * r2.dz)) / w2) end
-    -- With the pull above, never more than half as much again as the rope's ceiling (both ends free), or as the ceiling
-    -- of the one thing it slows (the other still: a car on a parked truck is stopped as hard as it could pull, a tank
-    -- as a tank): a hard stop felt, never a kick. A hand holds no harder than its grip. Against an anchor, other ropes
-    -- pulling the thing the other way add to it (the ceiling limits NET acceleration): a rope tied to the ground holds
-    -- a car however hard a tank pulls it away (capped at a car's own, the tank's rope out-pulled it and the rope to the
-    -- ground stretched for ever, 5 Dec).
+    -- With the pull, at most BACKSTOP_SHARE times the rope's ceiling (both ends free) or the ceiling of the one thing it
+    -- slows; a hand no more than its grip. Against an anchor, other ropes pulling the thing the other way add to it
+    -- (the ceiling limits net acceleration).
     local most2
     if hand then
         most2 = cfg.grip
@@ -1277,8 +1171,7 @@ local function finishEnds(rope, s)
             end
         end
     end
-    -- What goes through it: its tension, or its pull and its hard stop together (the hard stop counted, so a tank held
-    -- by it snaps a rope that breaks: since the hard stop held a tank, it never did, 5 Dec)
+    -- What goes through it: its tension, or its pull and hard stop together (so a rope holding a tank can snap)
     local most = math.max(s.most or 0.0, (s.pull or 0.0) + (s.stop or 0.0))
     rope.debugTension = most
     rope.debugStrain = s.strain
@@ -1297,8 +1190,7 @@ local function finishEnds(rope, s)
     end
 end
 
---- The ends of every rope in `ropes` (keyed or a list) that has taken this step (X.Begin to X.World), together: their
---- pulls settled on the things they share, handed over, then their hard stops (see THE ENDS OF EVERY ROPE above).
+--- The ends of every rope in `ropes` that has taken this step, together (see THE ENDS OF EVERY ROPE above).
 function X.EndsAll(ropes, dt)
     local cost = WhipCost.start()
     endsStamp = endsStamp + 1
@@ -1356,7 +1248,7 @@ function X.EndsAll(ropes, dt)
         local rope = LIST[i]
         finishEnds(rope, rope.xp)
     end
-    -- (now and then, the things no rope pulls any more forgotten)
+    -- Now and then, forget the things no rope pulls any more
     tidyAt = tidyAt + 1
     if tidyAt >= 600 then
         tidyAt = 0
@@ -1366,15 +1258,14 @@ function X.EndsAll(ropes, dt)
     end
 end
 
---- One rope's ends (a rope stepped on its own: Rope.UpdateRopePhysics). The game's loop steps them all, then X.EndsAll.
+--- One rope's ends, for a rope stepped on its own (Rope.UpdateRopePhysics).
 function X.Ends(rope, dt)
     ONE[1] = rope
     X.EndsAll(ONE, dt)
     ONE[1] = nil
 end
 
---- The rope snaps at `which`: that end comes loose on this game now, and the server is told (it lets it go
---- everywhere, server/main.lua onSnap).
+--- The rope snaps at `which`: loose on this game now, and the server lets it go everywhere.
 function X.Snap(rope, which)
     Rope.ApplyEnd(rope, which, { type = 'free' })
     Rope.Util.Notify('The rope snapped', 'error')

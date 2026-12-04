@@ -1,44 +1,11 @@
 --[[
-    whip_rope — ROPES AGAINST EACH OTHER
+    whip_rope — ROPES AGAINST EACH OTHER (Config.RopeContact)
 
-    Two ropes do not pass through each other (Config.RopeContact, also on the settings page). Once every rope has taken
-    its step (client/main.lua), each link that has come within Gap of another rope's link is pushed apart from it: the
-    nearest points of the two links, by moving the four nodes at their ends, each by how near it is to that point and
-    how light it is (a pinned end, in a hand or tied to something, does not move). Their speed into each other is
-    taken away and some of their slide along each other (Slide), so a rope laid over another rests on it and catches a
-    little, rather than bouncing off.
-
-    Cheap while ropes are apart: each rope's box is checked first, and only ropes whose boxes meet go further. Their
-    links are then put in a grid of cells about a link across, and a link is only held against the links in its own
-    cell and the 26 round it, never against every link of every rope; a pair too far apart to touch is told so in plain
-    numbers (farApart) before any vector is made. Two ropes tied to the same two cars or props are not held against
-    each other at all: they run side by side from one to the other (twenty such cost 56 ms a frame offline, 5 Dec).
-    Their slide along each other is taken away by friction: at most FRICTION times how hard they press together.
-
-    A rope against itself is not looked at: a rope lying in a coil can still pass through itself. Two links that go
-    right past each other in one step, from about half a metre a step (some 28 m/s, a car towing one rope across
-    another at 100 km/h), can be missed: links are put in cells by where they are now, and by then they can be too far
-    apart for their cells to be neighbours.
-
-    TAKING EACH OTHER'S WEIGHT (Config.RopeContact.Carry, off unless turned on). Held apart once a step, after each
-    rope has pulled itself to length, a rope only moves the other's nodes: cars dropped onto a rope across a hole fall
-    on as if it were not there, their rope is dragged down through it a little more each step and slips off. With
-    Carry on (Rope.StepTogether, from client/main.lua), the ropes near each other are pulled to length a pass at a
-    time and held apart after every pass, so neither can drag the other through; where two cross they are held apart
-    as one crossing (CROSSINGS, below); and each rope remembers where it rests on another (rope.wrap), so its pull
-    runs along that bent path to what it is tied to (client/physics.lua). Where one carries the other (draped over
-    it, bent up and down: acrossOf's `loaded`) they do not slide over each other (rope on rope under a load holds:
-    apart's `stick`), and a crossing whose ropes still hang within HOOK of each other stays one, on its side, however
-    they hang (crossAt): sliding freely, a rope over another between two cars that crashed into each other ran over it
-    like a pulley, the crossing lost its place, was found afresh on the wrong side, and the rope was pushed through (3
-    Dec). Ropes lying across each other on the ground carry nothing and slide over each other (held there too, a rope
-    dragged across ropes tied down on the ground caught them all, 5 Dec).
-
-    What to expect: two cars dropped onto a rope held across a hole between two cars drag those two in; onto one tied
-    to the hole's walls, they are caught and hang. Under that load (30 kN) the one on top dips up to 12 cm into the
-    other for a step and comes back. A rope's pull is at most 2 g (Config.Coupling.MaxAcceleration), so cars caught
-    falling fast stretch both ropes a long way first (twice their length from 8 m). A rope dragged sideways into
-    another, curving along it, can come 2 cm into it for a moment (4 cm, the gap, without Carry).
+    After every rope's step, links nearer than Gap to another rope's link are pushed apart at their nearest points
+    (by nearness and lightness), their speed into each other taken away and their slide by friction. Ropes are matched
+    by box, then link by link in a grid; ropes tied to the same two things, and a rope against itself, are skipped.
+    Carry (Rope.StepTogether): ropes near each other are solved a pass at a time, each crossing as one, and a rope's
+    pull runs along where it rests on another (rope.wrap).
 ]]
 
 local EPS = 1e-9
@@ -78,10 +45,8 @@ local function nearest(p1, q1, p2, q2)
     return s, t
 end
 
--- This pass's number. After each pass every node of a rope near another keeps where it was (node.touchAt) and the
--- pass (node.touchPass), so the next pass knows which side of each other two links were. Not the node's
--- previousPosition: the ground and the walls rewrite that to brake it (its speed into the ground taken away), so on
--- the ground it says nothing of where the node was.
+-- This pass's number. Nodes near another rope keep where they were (touchAt) and when (touchPass) for the next pass's
+-- side; not previousPosition, which the ground and walls rewrite to brake a node.
 local pass = 0
 
 --- Where a link's point `s` along it was at the last pass, if both its nodes were seen then.
@@ -91,9 +56,7 @@ local function wasAt(n0, n1, s)
     return n0.touchAt * (1.0 - s) + n1.touchAt * s
 end
 
---- touch's first question, in plain numbers (no vector made): are links a0-a1 and b0-b1 too far apart to touch, by the
---- same measure touch uses (the gap, past how far they moved against each other since the last pass, or `rest`)? Most
---- pairs looked at are: twenty ropes side by side cost 56 ms a frame offline, nearly all of it pairs that never touched.
+--- touch's first test, in plain numbers (no vector made): are links a0-a1 and b0-b1 too far apart to touch?
 local function farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest)
     local p1x, p1y, p1z = pa0.x, pa0.y, pa0.z
     local p2x, p2y, p2z = pb0.x, pb0.y, pb0.z
@@ -142,19 +105,10 @@ local function farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest)
     return dist >= gap + math.max(moved, rest)
 end
 
---- Push link `ka` of rope nodes `na` and link `kb` of `nb` apart if they are closer than `gap`, on the side each was
---- on at the last pass. `keep`: the share of their slide along each other kept. `speed`: their speed into each other
---- taken away too (once a step: between the passes, only their places). `rest`: how far past the gap they still count
---- as resting on each other (0 unless Carry). `across` (Carry): the way the two ropes are apart where they cross
---- (acrossOf), from A to B. Answers whether they were pushed, whether they rest on each other, and where (s, t).
----
---- The side is the last pass's, not now's: a rope falling onto another moves further than the gap in a step, and by
---- now may be just past it. Pushed apart the way they now are, it would go on through (and the one below come to rest
---- on top of it). For the same reason a pair is looked at as far apart as the gap plus how far they moved against
---- each other since.
----
---- Where two ropes cross (Carry): they touch where they cross seen along `across`, and are apart along it, however
---- far one has been dragged past the other. Links only beside each other seen that way are not touching.
+--- Push link `ka` of `na` and link `kb` of `nb` apart if closer than `gap`, on the side each was on at the last pass
+--- (a rope falling onto another can be past it by now). `keep`: the share of their slide kept. `speed`: take away
+--- their speed into each other too. `rest`: how far past the gap still counts as resting. `across` (Carry): the
+--- crossing's way apart, A to B, along which they are seen. Answers pushed?, resting?, s, t.
 local function touch(na, ka, nb, kb, gap, keep, speed, rest, across, stick)
     local a0, a1, b0, b1 = na[ka], na[ka + 1], nb[kb], nb[kb + 1]
     local pa0, pa1, pb0, pb1 = a0.position, a1.position, b0.position, b1.position
@@ -193,9 +147,8 @@ local function touch(na, ka, nb, kb, gap, keep, speed, rest, across, stick)
     return apart(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
 end
 
---- Links `ka` of `na` and `kb` of `nb`, touching `s` and `t` along them, pushed apart to `gap` along `n` (from A toward
---- B), their speed into each other taken away and some of their slide (`speed`). `stick` (a crossing, one rope carried
---- by the other): they do not slide over each other where they touch (below). pushed?, resting?, s, t.
+--- Links `ka` of `na` and `kb` of `nb`, touching at `s` and `t`, pushed apart to `gap` along `n` (A toward B).
+--- `stick`: one carries the other, so they do not slide where they touch. Answers pushed?, resting?, s, t.
 apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
     local a0, a1, b0, b1 = na[ka], na[ka + 1], nb[kb], nb[kb + 1]
     local pa0, pa1, pb0, pb1 = a0.position, a1.position, b0.position, b1.position
@@ -209,9 +162,8 @@ apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
     local along = dot(d, n)   -- how far apart they are now on that side (below 0: past each other)
     if along >= gap then return false, along < gap + rest, s, t end
 
-    -- Apart, to the gap on that side: the nearest points move by exactly what was missing. Except near a held end: a
-    -- point there moves its free node a long way (a lever), and two ropes tied to one hook would kick each other
-    -- about. No node moves more than LEVER times what is missing; such a pair eases apart over a few steps instead.
+    -- Apart to the gap. No node moves more than LEVER times what is missing (near a held end the free node is a long
+    -- lever, and two ropes on one hook would kick each other about); such a pair eases apart over a few steps.
     local share = math.max(wa0, wa1, wb0, wb1) / W
     local ease = share > LEVER and LEVER / share or 1.0
     local lambda = (gap - along) / W * ease
@@ -220,10 +172,7 @@ apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
     b0.position = pb0 + n * (lambda * wb0)
     b1.position = pb1 + n * (lambda * wb1)
 
-    -- STUCK where one carries the other: how far the two touching points have slid over each other since the last pass
-    -- is undone (shared as the push), as rope on rope under a load holds. Sliding freely, a rope over another between
-    -- two cars ran over it like a pulley at 45 m/s once they crashed into each other, the crossing lost its place among
-    -- the links rushing over the top, and the rope went through (offline, 3 Dec).
+    -- Stuck where one carries the other: their slide over each other since the last pass is undone (shared as the push)
     if stick then
         local qa, qb = wasAt(a0, a1, s), wasAt(b0, b1, t)
         if qa and qb then
@@ -239,15 +188,13 @@ apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
     end
     if not speed then return true, true, s, t end
 
-    -- Their speed into (and off) each other taken away, and some of their slide along each other: a change J to how
-    -- the two points move against each other, shared as the push was (a node's speed is its position less its last)
+    -- Their speed into each other and some of their slide taken away: a change J to how the two points move against
+    -- each other, shared as the push was (a node's speed is its position less its last)
     local va = (a0.position - a0.previousPosition) * (1.0 - s) + (a1.position - a1.previousPosition) * s
     local vb = (b0.position - b0.previousPosition) * (1.0 - t) + (b1.position - b1.previousPosition) * t
     local rel = vb - va
     local vn = dot(rel, n)
-    -- Their slide along each other taken away by friction: at most FRICTION times how hard they press together (their
-    -- speed into each other), except where one carries the other (stuck there, above). Taken away whatever they pressed,
-    -- a rope dragged across ropes lying tied on the ground dragged them along with it, 5 Dec.
+    -- Friction: the slide taken away is at most FRICTION times their speed into each other, unless stuck (above)
     local slide = (rel - n * vn) * (1.0 - keep)
     if not stick then
         local most = FRICTION * math.abs(vn)
@@ -279,8 +226,7 @@ local function boxesMeet(a, b)
     return a[1] <= b[4] and b[1] <= a[4] and a[2] <= b[5] and b[2] <= a[5] and a[3] <= b[6] and b[3] <= a[6]
 end
 
--- Ropes this near each other (m, past the gap) are looked at, and their nodes' places kept from pass to pass, so that
--- by the time two links touch, where they were the pass before is known
+-- m past the gap: ropes this near are looked at, their nodes' places kept from pass to pass for when they touch
 local NEAR = 0.3
 
 --- A cell's key: a number. x and y within ±32 km of cells, z within ±4 km.
@@ -299,16 +245,11 @@ local PA, KA, PB, KB, PAIRS = {}, {}, {}, {}, 0
 local ENDS = {}   -- [2i - 1], [2i]: the two things rope LIST[i] is tied to (lower first), or false
 local GAP, KEEP, RESTING, CARRY = 0.04, 1.0, 0.0, false
 
--- WHERE TWO ROPES CROSS (Carry). Under a load, both ropes bend sharply where one rests on the other, and each pair of
--- links there makes its own way apart (tilted by the bend). Pushed each its own way they fight, and the rope on top
--- wanders off sideways and through; and the arms of the one on top hang steeply either side of the other, their
--- links nearer it than the gap for a way down. So each pair of ropes near each other (rope LIST[i] and LIST[j], their
--- pairs of links near each other in `pairs`) is one crossing, CROSSINGS[x]: the one place they touch (u along rope i,
--- v along rope j, a link and how far along it), followed from pass to pass among the links round it (crossAt); and
--- one way the two are apart there (n, from i toward j: from the bend of the one to the bend of the other, acrossOf),
--- on a side that sticks for as long as they stay near. Kept from step to step in KEPT: a rope dragged a long way past
--- the other is still pushed back to its side, at the place it crosses. Two ropes lying side by side there are not a
--- crossing: link by link, as without Carry.
+-- WHERE TWO ROPES CROSS (Carry). Under a load both bend sharply where one rests on the other, and link pairs pushed
+-- each their own way fight and let the top one through. So each pair of ropes near each other (LIST[i], LIST[j], their
+-- link pairs in `pairs`) is one crossing, CROSSINGS[x]: one place they touch (u along rope i, v along rope j),
+-- followed from pass to pass (crossAt), and one way apart there (n, from i toward j: acrossOf) on a side that sticks
+-- while they stay near, kept from step to step in KEPT. Ropes lying side by side there go link by link.
 local CROSSINGS, NCROSS, CROSSING_OF = {}, 0, {}
 local KEPT = {}     -- [rope a][rope b] = { side (from a to b), u (along a), v (along b) } at the last step's end
 local WINDOW = 2    -- links either side of where a crossing was that are looked at for where it is now
@@ -318,7 +259,7 @@ function Rope.ContactCrossings() return CROSSINGS, NCROSS end
 
 --- Do ropes take each other's weight (Config.RopeContact.Carry, with contact on)?
 function Rope.Carrying()
-    if Rope.UseClassic() then return Rope.Classic.Carrying() end   -- (Classic: main's own, client/classic.lua)
+    if Rope.UseClassic() then return Rope.Classic.Carrying() end   -- (Classic engine: client/classic.lua)
     local cfg = Config.RopeContact
     return cfg ~= nil and cfg.Enabled == true and cfg.Carry == true
 end
@@ -353,10 +294,8 @@ function Rope.TouchFind(ropes, dt)
     end
     if #list < 2 then Rope.Touching = 0 return NEARBY end
     pass = pass + 1
-    -- The two things each is tied to (lower first), or false: two ropes tied to the same two cars or props run side by
-    -- side from one to the other and are not held against each other (every link of each was looked at against every
-    -- link of the other near it, every step, for nothing: twenty ropes from a tank to a car cost 56 ms a frame
-    -- offline, 5 Dec)
+    -- The two things each is tied to (lower first), or false: ropes tied to the same two run side by side and are
+    -- not held against each other
     local ends = ENDS
     for i = 1, #list do
         local o, t = list[i].originEntity, list[i].tailEntity
@@ -383,8 +322,7 @@ function Rope.TouchFind(ropes, dt)
     -- are then in the same cell or neighbouring ones
     local size = gap
     for i in pairs(near) do size = math.max(size, Rope.LinkLength(list[i]) + gap) end
-    -- (Carry: by the longest link as it is now. A rope holding a load is stretched, its links longer than their
-    -- length, and two of them touching can then be further apart by their middles than one cell.)
+    -- (Carry: by the longest link as it is now, as a loaded rope's links stretch past their length)
     if CARRY then
         for i in pairs(near) do
             local nodes = list[i].nodes
@@ -458,8 +396,7 @@ function Rope.TouchFind(ropes, dt)
     return NEARBY
 end
 
---- Where `rope` rests on another this step: on link `k`, `s` along it, at `at`. Not on its first or last link: there
---- it is leaving what holds it, not resting on anything.
+--- Where `rope` rests on another this step: link `k`, `s` along it, at `at` (never its first or last link).
 local function restsAt(rope, k, s, at)
     if k <= 1 or k >= #rope.nodes - 1 then return end
     local n = (rope.restCount or 0) + 1
@@ -469,8 +406,7 @@ local function restsAt(rope, k, s, at)
     A[n], P[n] = k + s, at
 end
 
---- Where a crossing's two ropes first met: of its links, the two nearest each other, the way from the first to the
---- second there at the last pass (or now, not seen then), and the place (along each).
+--- Where a crossing's two ropes meet: their nearest links' way apart (the last pass's, else now's) and place on each.
 local function metAt(x)
     local na, nb = LIST[x.i].nodes, LIST[x.j].nodes
     local best, side, u, v = math.huge, nil, nil, nil
@@ -488,9 +424,7 @@ local function metAt(x)
     return side, u, v
 end
 
---- Which way a rope runs at `u` along it (a link and how far along it): at the node nearest, the way in and the way
---- out of it, each as a direction, added. Where it is bent over another rope with its arms hanging straight down, it
---- still runs level across the top, however short its arms' offset either side.
+--- Which way a rope runs at `u`: the directions into and out of the nearest node, added (level across a bend).
 local function runsAt(nodes, u)
     local k = math.max(1, math.min(#nodes, math.floor(u + 0.5)))
     local p = nodes[k].position
@@ -508,9 +442,7 @@ local function runsAt(nodes, u)
     return way
 end
 
---- How a rope is bent round `u` along it: the way it runs into the links round there (two either side) less the way
---- it runs out. Laid over another rope, its arms going down either side, it is bent up (the way into the bend
---- climbs, the way out falls), however its arms hang; a rope run straight there is not bent (about nothing).
+--- How a rope is bent round `u`: the way in (two links before) less the way out (two after); about nothing if straight.
 local function bentAt(nodes, u)
     local k = math.floor(u)
     local k0, k1 = math.max(k - 2, 1), math.min(k + 2, #nodes - 1)
@@ -521,10 +453,8 @@ local function bentAt(nodes, u)
     return into / li - out / lo
 end
 
---- A crossing's way apart now (x.n), on its side. Where they bend over each other (the one on top bent up over the
---- other, which is bent down under it), from the bend of the one to the bend of the other; two ropes run straight
---- across each other, square to the way both run there. None while the two run nearly alongside each other there
---- (link by link then).
+--- A crossing's way apart now (x.n), on its side: from one rope's bend to the other's, or square to both where they
+--- run straight across. None where they run nearly alongside each other (link by link then).
 local function acrossOf(x)
     x.n, x.loaded = nil, false
     if not x.u or not x.side then
@@ -536,11 +466,8 @@ local function acrossOf(x)
     local n
     local bent = bentAt(nb, x.v) - bentAt(na, x.u)
     local bl = #bent
-    -- (Draped over each other, one bent up and over the other, its arms going down: one carries the other, and they hold
-    -- where they touch, crossAt. Only bent up and down: ropes lying across each other on the ground, one dragged over
-    -- the other, bend round each other sideways, and holding them a rope dragged across ropes tied down there caught
-    -- them, 5 Dec. Once carrying it, until all but straight: two cars swinging under a rope over another unbent it for
-    -- a moment, and it slid off.)
+    -- (Loaded, one carrying the other and holding where they touch, only when bent up and down: ropes lying across
+    -- each other on the ground bend sideways. Once loaded, until all but straight.)
     local up = math.abs(bent.z)
     if up > LOADED or (x.wasLoaded and up > LOADED_UNTIL) then x.loaded = true end
     if bl > 0.3 then
@@ -552,9 +479,8 @@ local function acrossOf(x)
         if cl <= 0.25 * #ra * #rb then return end   -- (nearly the same way, and not bent: link by link)
         n = c / cl
     end
-    -- Lying side by side there rather than across (two links round it touching that, seen along n, run within about
-    -- 30 degrees of each other: a rope curving into another as it is dragged across it): link by link. A link
-    -- hanging nearly along n (an arm hanging down beside the other rope) runs no way seen along it, and is left out.
+    -- Lying side by side there (touching links within about 30 degrees of each other seen along n): link by link.
+    -- A link hanging nearly along n is left out.
     local ua, ub = math.floor(x.u), math.floor(x.v)
     local near = GAP + REST
     for ka = math.max(ua - WINDOW, 1), math.min(ua + WINDOW, #na - 1) do
@@ -579,12 +505,9 @@ local function acrossOf(x)
     x.n, x.side = n, n
 end
 
---- A crossing's two ropes pushed apart where they cross (touch along x.n): of the links round where they crossed
---- last, those that cross seen along x.n, and of them where the second is furthest out on its side. Where a rope
---- rests on another it is bent over it, and its arms hang down either side of the other (straight down, once what
---- hangs from them has swung in under it), close by it seen from above: they are not where it rests, its bend is.
---- Where that is now is kept (x.u, x.v); x.found says whether they still cross there. Answers whether they were
---- pushed, whether they rest on each other, and where (link, s, t).
+--- A crossing's ropes pushed apart where they cross: of the links round its last place that cross seen along x.n,
+--- where the second is furthest out on its side (the bend, not the arms hanging beside). Keeps the place (x.u, x.v)
+--- and x.found. Answers pushed?, resting?, and where (links, s, t).
 local function crossAt(x, gap, keep, speed, rest)
     x.found = false
     local n = x.n
@@ -605,9 +528,7 @@ local function crossAt(x, gap, keep, speed, rest)
             end
         end
     end
-    -- Holding where they touch (no slide), and hooked while near (below), only where one carries the other (bent over
-    -- it): two ropes lying across each other slide over each other freely. (Held everywhere, a rope dragged across ropes
-    -- tied down on the ground caught every one of them and stretched them double, 5 Dec.)
+    -- Held (no slide) and hooked while near (below) only where one carries the other; ropes lying across slide freely
     local loaded = x.loaded
     local slide = loaded and CROSS_KEEP or keep
     if not bk then
@@ -615,12 +536,9 @@ local function crossAt(x, gap, keep, speed, rest)
             x.u = nil
             return false
         end
-        -- HOOKED STILL. Not crossing there seen along n, but the two still within HOOK of each other: one slid over the
-        -- other and their arms hang off to one side (in game, 3 Dec: two cars hanging from a rope over another crashed
-        -- into each other, its top jumped 15 cm aside and below the other's line in a frame, the crossing was lost,
-        -- found afresh on the wrong side, and the rope pushed through). Kept: their nearest pair, apart along the way
-        -- from the one to the other while that is still on the crossing's side (wrapping round it), else back along
-        -- the side it had. Found afresh only once they are further apart than that (slid off an end, or apart).
+        -- HOOKED STILL: not crossing seen along n, but within HOOK (one slid over the other, arms hanging to one side).
+        -- Their nearest pair is pushed apart along the way between them while that is on the crossing's side, else
+        -- along the old side; found afresh only once further apart than HOOK.
         local hb, hk, hm, hs, ht = HOOK * HOOK, nil, nil, nil, nil
         for ka = math.max(ua - WINDOW, 1), math.min(ua + WINDOW, #na - 1) do
             local pa0, pa1 = na[ka].position, na[ka + 1].position
@@ -674,8 +592,7 @@ function Rope.TouchPairs(speed)
         if pushed then touched = touched + 1 end
         if rests and keepRests then rested(LIST[cx.i], ka, LIST[cx.j], kb, s, t) end
     end
-    -- Every other pair link by link: not those round where a crossing was found (they are its: a rope bent over
-    -- another has its arms close by it there, and pushed their own ways they would fight the crossing)
+    -- Every other pair link by link, except those round a crossing found (pushed their own ways they would fight it)
     for c = 1, PAIRS do
         local ka, kb = KA[c], KB[c]
         local cx = CARRY and CROSSING_OF[c] or nil
@@ -689,8 +606,7 @@ function Rope.TouchPairs(speed)
     if speed then Rope.Touching = touched end
 end
 
---- A rope's way through where it rests on others (rope.wrap): the first and last of those points along it, and how
---- far it runs between them, straight from point to point.
+--- A rope's way through where it rests on others (rope.wrap): the first and last points, and the run between them.
 local function wrapOf(rope)
     local n = rope.restCount or 0
     if n == 0 then rope.wrap = nil return end
@@ -710,14 +626,13 @@ local function wrapOf(rope)
     local w = rope.wrapKept or {}
     rope.wrapKept = w
     w.first, w.last, w.inner = P[1], P[n], inner
-    -- (and how far along the rope they are, a link and how far along it: its two sides either side, client/xpbd.lua)
+    -- (and how far along the rope they are, for client/xpbd.lua)
     w.firstAlong, w.lastAlong = A[1], A[n]
     rope.wrap = w
 end
 
---- The step's end: where each node of the ropes near another is now (the next step's side: wasAt), and with Carry,
---- each stepping rope's way through where it rests now (rope.wrap, read by its pull: client/physics.lua; none for one
---- resting on nothing).
+--- The step's end: nodes near another rope keep where they are (wasAt), and with Carry each rope's rope.wrap is set
+--- (read by its pull, client/physics.lua).
 function Rope.TouchDone()
     for _, rope in ipairs(NEARBY) do
         for _, node in ipairs(rope.nodes) do node.touchAt, node.touchPass = node.position, pass end
@@ -725,8 +640,7 @@ function Rope.TouchDone()
     for _, rope in ipairs(LIST) do
         if CARRY then wrapOf(rope) else rope.wrap = nil end
     end
-    -- Each crossing's side and place, for the next step (only those still near then are looked up). Only with Carry: no
-    -- crossings without it, and no new table every step for none.
+    -- Each crossing's side and place, for the next step (Carry only)
     if not CARRY then
         if next(KEPT) then KEPT = {} end
         return
@@ -747,7 +661,7 @@ end
 
 --- Every rope that is stepping, against every other near it, once it has taken its step. `dt`: the step's length.
 function Rope.TouchRopes(ropes, dt)
-    if Rope.UseClassic() then return Rope.Classic.TouchRopes(ropes, dt) end   -- (Classic: main's own)
+    if Rope.UseClassic() then return Rope.Classic.TouchRopes(ropes, dt) end   -- (Classic engine)
     Rope.TouchFind(ropes, dt)
     Rope.TouchPairs(true)
     Rope.TouchDone()
@@ -765,11 +679,10 @@ local function finishTogether()
     Rope.TouchDone()
 end
 
---- One step of every rope stepping, with Carry on (client/main.lua): as Rope.UpdateRopePhysics each, but the ropes
---- near another are pulled to length a pass at a time, all of them held apart after every pass, so none can drag
---- another through. `report(key, what, err)` is told of a part that fails.
+--- One step of every rope with Carry on: ropes near another are pulled to length a pass at a time and held apart
+--- after every pass, so none drags another through. `report(key, what, err)` is told of a part that fails.
 function Rope.StepTogether(ropes, dt, report)
-    if Rope.UseClassic() then return Rope.Classic.StepTogether(ropes, dt, report) end   -- (Classic: main's own)
+    if Rope.UseClassic() then return Rope.Classic.StepTogether(ropes, dt, report) end   -- (Classic engine)
     local live = {}
     for key, rope in pairs(ropes) do
         if rope.simulated ~= false and not rope.resting then

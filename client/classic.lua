@@ -1,20 +1,10 @@
 --[[
-    whip_rope — THE THREE ROPE ENGINES (Config.Physics.Solver, /whip → Settings → Rope engine)
-
-      'classic'  main's rope, exactly. client/classic/physics.lua, collision.lua and contact.lua are main 1.0.2's own
-                 files (12d7add), byte for byte: never edit them. They are loaded here into a table of their own,
-                 Rope.Classic, so they do not replace this branch's functions of the same names; while Classic is the
-                 engine, a rope's step, its length limit, ropes against ropes and what wakes a resting rope are theirs
-                 (the dispatches at the top of client/physics.lua's, collision.lua's and contact.lua's own).
-      'verlet'   this branch's Verlet rope: main's, with what was changed here since (client/physics.lua,
-                 collision.lua, contact.lua). Its tuning (passes, easy stretch, pulls, backstop) is on the settings page.
-      'xpbd'     the XPBD engine (client/xpbd.lua). Experimental. The default.
-
-    Classic's files see `Rope` as Rope.Classic: what they define stays in it, and anything they read that they did not
-    define is this resource's own (Rope.Const, Rope.System, Rope.Frame, the shared lists such as Rope.OnRope, which
-    collision.lua's `Rope.OnRope = Rope.OnRope or {}` picks up as it is: this file loads after collision.lua). Any other
-    global they set stays in their own table too. Everything else (keeping cars, syncing games, the looks, hanging,
-    holding) is the same for all three.
+    whip_rope: the three rope engines (Config.Physics.Solver)
+      'classic'  the main branch's rope: client/classic/*.lua, byte for byte (never edit them), loaded into Rope.Classic
+                 so they do not replace this branch's functions of the same names
+      'verlet'   this branch's Verlet rope (client/physics.lua, collision.lua, contact.lua)
+      'xpbd'     the XPBD engine (client/xpbd.lua), the default
+    Classic's files see `Rope` as Rope.Classic; what they read but did not define is this resource's own.
 ]]
 
 local ENGINES = { classic = true, verlet = true, xpbd = true }
@@ -23,14 +13,12 @@ local DEFAULT = 'xpbd'
 --- The engine in use: 'classic', 'verlet' or 'xpbd' (an unknown setting reads as the default).
 function Rope.Engine()
     local s = Config.Physics and Config.Physics.Solver
-    if s == 'classic' and not Rope.ClassicReady then return 'verlet' end   -- (main's files failed to load: said once)
+    if s == 'classic' and not Rope.ClassicReady then return 'verlet' end   -- Classic failed to load
     return ENGINES[s] and s or DEFAULT
 end
 
--- CLASSIC'S SETTINGS, AS MAIN HAS THEM. The settings page's Verlet tuning (its easy stretch, pulls, backstop, draw-back
--- and snap-back) is Config.Coupling's and Config.Physics's own, which main's code reads too: tuned for Verlet, Classic
--- would no longer be main's. main's page had none of them, so Classic reads these as config.lua has them (taken as this
--- file loads, before any saved setting is put on); everything else in Config is the live one, as main reads it.
+-- Classic reads the settings page's Verlet tuning as config.lua has it (taken at load, before saved settings apply),
+-- so tuning Verlet never changes Classic; the rest of Config is live.
 local PINNED = {
     Coupling = { ElasticStretch = true, ElasticPull = true, StiffPull = true, MaxStretch = true, PullBack = true },
     Physics = { EnergyStorageEnabled = true },
@@ -50,7 +38,7 @@ end
 local classicConfig = setmetatable({ Coupling = sectionView('Coupling'), Physics = sectionView('Physics') },
     { __index = function(_, key) return Config[key] end })
 
--- main's three files, each run with `Rope` as Rope.Classic (and Config as above)
+-- Classic's three files, each run with `Rope` as Rope.Classic and Config as above
 local FILES = { 'client/classic/physics.lua', 'client/classic/collision.lua', 'client/classic/contact.lua' }
 local classic = setmetatable({}, { __index = Rope })
 Rope.Classic = classic
@@ -78,8 +66,7 @@ function Rope.UseClassic()
     return Rope.ClassicReady and Rope.Engine() == 'classic'
 end
 
---- A rope's step in Classic (main's UpdateRopePhysics). A rope another engine stepped before keeps its nodes, not its
---- solve state.
+--- A rope's step in Classic; a rope switched from another engine keeps its nodes, not its solve state.
 function Rope.ClassicStep(rope, deltaTime)
     if rope.engine ~= 'classic' then rope.engine, rope.xp = 'classic', nil end
     return classic.UpdateRopePhysics(rope, deltaTime)

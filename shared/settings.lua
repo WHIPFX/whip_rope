@@ -1,20 +1,11 @@
 -- ============================================
 -- whip_rope — the settings page in /whip → Settings → Rope
 -- ============================================
--- What an owner changes, as a page in game (Whip.configPage). config.lua is the default; saved values win
--- and are written into Config on both sides, and take effect at once. How the rope pulls, moves and looks,
--- and how a player hangs off it, are config.lua's alone: tuned together, and changed together there.
--- The rope's length and node count are for ropes put out after a change. The server gives each rope its own
--- node count and link length as it is made (server/item.lua), and every game builds and simulates the rope
--- from those (client/interaction.lua), never from Config: a rope already out keeps its size on every game,
--- one that joins or comes near later too.
--- What a rope bumps into (props, cars, people) is read where its checks run (client/collision.lua), so a change
--- counts at once, for ropes already out too. The map is always checked: there is no setting for it.
--- The rope engine (Physics.Solver: classic, verlet or xpbd) and each engine's own settings are read every step, so a
--- change counts at once, and a rope already out switches engine where it is. Each engine's rows show only while it is
--- picked. Classic (main's rope) has none: it reads its tuning as config.lua has it (client/classic.lua).
+-- Saved values override config.lua on both sides and take effect at once, for ropes already out too, except the
+-- length and node count: those count for ropes put out after a change. Each engine's and look's rows show only while
+-- it is picked.
 
--- The gap between two nodes is worked out from the length and the count (config.lua): again when either changes.
+-- The gap between two nodes, worked out again when the length or count changes
 local function relink()
     Config.Rope.SegmentLength = Config.Rope.Length / (Config.Rope.SegmentCount - 1)
 end

@@ -1,13 +1,10 @@
 --[[
     whip_rope — THE LOOPS, THE COMMANDS, CLEANING UP
 
-    The physics steps once a frame, by the game's own frame time, so the rope moves in time with what it holds (a
-    hand, a car, a ragdoll hanging off it, all moved by the game every frame): at a fixed rate they fall out of step
-    and a hanging body is jerked. Config.Physics.MaxFps caps it (0: none). A frame longer than 1/60 s
-    is split into equal steps no longer than that, at most MAX_STEPS. With no rope about, the loop sleeps. A rope
-    further than Config.Rope.SimulateRange from you waits where it is (unless you hold it or hang off it, or it is
-    tied to a car your game moves), and is laid out afresh between its ends when you come back. A slack rope lying
-    still near you rests until something could move it (A ROPE AT REST, below).
+    The physics steps once a frame by the game's frame time, in time with what the rope holds (at a fixed rate a
+    hanging body is jerked). Config.Physics.MaxFps caps it; a frame longer than 1/60 s is split into equal steps, at
+    most MAX_STEPS. A rope further than Config.Rope.SimulateRange sleeps and is laid out afresh when you come back; a
+    slack rope lying still near you rests (A ROPE AT REST, below).
 ]]
 
 local REF_DT = Rope.Const.REF_DT
@@ -25,8 +22,7 @@ local function report(ropeKey, what, err)
     print(('[whip_rope] rope %s: %s failed: %s'):format(tostring(ropeKey), what, tostring(err)))
 end
 
--- Below this speed (m/s) what an end is tied to is at rest: nothing pulls the rope, so this game owning it is no
--- reason to simulate it from far away (a hose's nozzle left on the ground at the pump, still this game's object).
+-- m/s: what an end is tied to slower than this is at rest, and this game owning it is no reason to simulate it
 local MOVING = 0.2
 
 -- Does this game move what that end is tied to, and is it moving? (only the owner of a car pulls it; a car only this
@@ -42,9 +38,8 @@ local function weMoveEnd(rope, which)
     return NetworkGetEntityOwner(entity) == PlayerId()
 end
 
--- One we hold or hang off; one tied to a car this game moves while it moves (or nobody would pull it); otherwise
--- one whose ends are within SimulateRange of us — and never one held or tied somewhere this game cannot
--- see (its end would hang from nothing, falling through ground far away that is not loaded)
+-- One we hold or hang off, one tied to a moving car this game moves, or one with an end within SimulateRange; never
+-- one held or tied somewhere this game cannot see (its end would hang from nothing)
 local function shouldSimulate(rope, me, myId)
     if (rope.originType == 'held' and rope.originHeldBy == myId)
         or (rope.tailType == 'held' and rope.tailHeldBy == myId) then
@@ -67,25 +62,17 @@ end
 -- ============================================================================
 -- A ROPE AT REST
 -- ============================================================================
--- A slack rope lying still near you (on the ground, or hanging between two things that don't move) would cost its
--- whole step every frame for nothing: its passes, the ground and walls, its ends. So once no node of it has moved more
--- than REST_MOVE in REST_AFTER, it RESTS: it is not stepped, pulled or drawn again until something could
--- move it. Each frame a resting rope is looked at for that: an end moved, or held, tied or let go; someone hanging off
--- it; someone moving or fallen, a car moving or an explosion near it (Rope.DisturbedNear, client/collision.lua, with
--- the step's own margins); another rope stepping near it. It is then stepped again from where it lies (and so is one
--- laid out afresh or nudged by another game: Rope.WakeRope). A rope held, hung from, pulling or stretched, springing
--- back or resting on another rope (Config.RopeContact.Carry) never rests. /ropedebug shows which rest.
+-- A slack rope lying still near you would cost its whole step every frame for nothing. Once no node has moved more
+-- than REST_MOVE in REST_AFTER it RESTS: not stepped, pulled or drawn again until something could move it (an end
+-- moved, held, tied or let go; someone hanging off it; someone, a car or an explosion near it: Rope.DisturbedNear;
+-- another rope stepping near it). A rope held, hung from, springing back or resting on another never rests.
 
--- How far its nodes have really gone, not their speed: a node lying still keeps a little of each step's gravity and the
--- ground's push back as its Verlet speed (a few cm/s, more at a low frame rate), and never reads as still by it.
--- A rope with a part hanging off something (a hose from its pump) creeps on along the ground ever slower for a minute
--- or two as that part pulls it in; it rests once that creep is under about 7 mm a second, a few cm short of where it
--- would end up.
+-- Judged by how far nodes have gone, not their speed: a node lying still keeps a little Verlet speed from gravity and
+-- the ground's push back, and never reads as still by it.
 local REST_MOVE = 0.01     -- m: no node further than this from where it was...
 local REST_AFTER = 1500    -- ms: ...this long ago, and the rope rests
--- ...or than this for a rope taut or pulling (XPBD, nobody driving either end): a parked car pulled on its brakes rocks
--- a few millimetres on its springs every frame it is pulled, and the taut rope with it (in game, 3 Dec: its middle
--- swayed ±5 mm, and it never rested). Resting, it pulls nothing, and the car settles; an end that moves wakes it.
+-- ...or than this for a rope taut or pulling (XPBD, nobody driving either end): a car pulled on its brakes rocks a
+-- few mm on its springs, and the rope with it
 local REST_MOVE_TAUT = 0.03
 local REST_ANCHOR = 0.01   -- m an end may move before a resting rope wakes
 local REST_NEAR = 0.5      -- m between a resting rope's box and a stepping rope's that wakes it
@@ -119,10 +106,8 @@ local function mayRest(rope)
     local pulling = (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0
     local taut = #(nodes[n].position - nodes[1].position) > (n - 1) * Rope.LinkLength(rope)
     if pulling or taut then
-        -- A pull that moves nothing (XPBD): a rope taut between two parked cars pulls on their brakes every frame and
-        -- nothing ever changes. It may rest once it and its ends are still (noteRest), unless someone drives either
-        -- end (a car held at full throttle would be let go each time it rested). Resting, it pulls nothing; an end
-        -- that moves wakes it (stillResting), and it pulls again.
+        -- A pull that moves nothing (XPBD) may rest once still, unless someone drives either end; an end that moves
+        -- wakes it (stillResting)
         if not Rope.Xpbd.On() then
             return false, pulling and 'it pulls what it is tied to' or 'its ends are further apart than its length'
         end
@@ -184,9 +169,7 @@ local function noteRest(rope, now)
             local dx, dy, dz = p.x - q.x, p.y - q.y, p.z - q.z
             if dx * dx + dy * dy + dz * dz > lim2 then
                 rope.stillSince = nil
-                -- which node, and how far: the end nodes are its ties (a car settling on its springs), the rest the
-                -- rope itself (sliding, swinging, creeping). The node and its move kept (rope.restMoved) for whoever
-                -- asks (GetRopeState): which way a rope that never rests keeps moving
+                -- Which node moved and how far, kept (rope.restMoved) for GetRopeState
                 rope.restWhy = (i == 1 or i == #nodes) and 'an end moved' or 'the rope moved'
                 local m = rope.restMoved or {}
                 m.node, m.of, m.x, m.y, m.z, m.at = i, #nodes, dx, dy, dz, now
@@ -351,8 +334,7 @@ CreateThread(function()
             local xpbd = Rope.Xpbd.On()
             for ropeKey, rope in pairs(ropes) do
                 if rope.simulated ~= false and not rope.resting then
-                    -- The rope's length, once a frame (it reads the speeds the game gives). Classic's alone: XPBD holds
-                    -- its length in its own step
+                    -- The length limit, once a frame (not XPBD: it holds its length in its own step)
                     local ok, err = true, nil
                     if not xpbd then
                         local cost = WhipCost.start()
@@ -365,9 +347,7 @@ CreateThread(function()
                     if ok then ok, err = pcall(Rope.UpdateHangingVisuals, rope) end
                     if not ok then report(ropeKey, 'drawing it', err) end
                     WhipCost.stop('rope: frame, drawing', cost)
-                    -- Drawn where it lies: still long enough, it rests from the next frame. Looked at ten times a second,
-                    -- not every frame: resting asks for REST_AFTER of stillness, and a look compares every node
-                    -- (Classic, as main: every frame)
+                    -- May it rest? Looked at every REST_LOOK_MS, as a look compares every node (Classic: every frame)
                     if now >= (rope.restLookAt or 0) or Rope.UseClassic() then
                         rope.restLookAt = now + REST_LOOK_MS
                         ok, err = pcall(noteRest, rope, now)
@@ -403,9 +383,7 @@ CreateThread(function()
             end
             WhipCost.stop('rope: frame, everything', frameCost)
 
-            -- Every rope asleep (all far away), nobody hanging or drawn hanging, no overlay: nothing to step or draw, so
-            -- the loop looks again in a quarter of a second rather than every frame. The range check above still runs
-            -- (twice a second per rope), and a rope that wakes is laid out afresh, so the time slept is not stepped.
+            -- Nothing awake, hanging, in view or on the overlay: the loop looks again in a quarter of a second
             if not Rope.AnyAwake() and not Rope.IsPlayerHanging() and not next(Rope.Clones) and not debugOn
                 and not Rope.Mesh.PolyInView(ropes) then
                 acc = 0.0

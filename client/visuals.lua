@@ -1,11 +1,7 @@
 --[[
-    whip_rope — LOOKS
-
-    How a rope is drawn — Config.Visuals.Style: 'segments' (3D Clanker's rope pieces, client/mesh.lua),
-    'gtawhip' (GTA's own rope renderer in whip's look, client/mesh.lua), 'gta' (GTA's own rope pinned along ours,
-    client/mesh.lua), 'poly' (drawn triangles, no entities, client/mesh.lua) or 'balls' (a prop per node) — along
-    the rope's points (its nodes, or more along a Catmull-Rom spline); someone hanging off the rope drawn by
-    a stand-in ped; and the debug overlay.
+    How a rope is drawn (Config.Visuals.Style): 'segments', 'gtawhip', 'gta' or 'poly' (client/mesh.lua), or
+    'balls' (a prop per node), along its nodes or a Catmull-Rom spline through them. Also the stand-in ped for
+    someone hanging off a rope, and the debug overlay.
 ]]
 
 local DebugPrint = Rope.Util.DebugPrint
@@ -19,10 +15,10 @@ Rope.HANG_ANIM_NAME = 'rappel_idle'
 
 Rope.STYLES = { segments = true, gtawhip = true, gta = true, poly = true, balls = true }
 
--- A look that will not load: the one to try next (client/visuals.lua's Rope.LoadLook)
+-- A look that will not load: the one to try next
 local FALLBACK = { gtawhip = 'gta', gta = 'segments', poly = 'segments', segments = 'balls' }
 
-local lookGeneration = 0      -- one more on every change of look: a rope still loading the old one waits on
+local lookGeneration = 0      -- bumped on every change of look; a rope still loading the old one tries again
 
 --- The rope pieces' model: with shadows, or the cheaper one without.
 function Rope.SegmentModel()
@@ -34,7 +30,7 @@ end
 function Rope.CurrentStyle()
     local style = Config.Visuals.Style or 'segments'
     if not Rope.STYLES[style] then style = 'balls' end
-    -- The rope pieces need their model streamed (stream/, the ytyp in fxmanifest.lua); without it, balls
+    -- The rope pieces need their model streamed; without it, balls
     if style == 'segments' and not IsModelInCdimage(Rope.SegmentModel()) then style = 'balls' end
     return style
 end
@@ -64,8 +60,7 @@ local function ensureLookLoaded(style)
     return true
 end
 
---- The look to draw in, loaded: the current one, or the next that loads when it will not ('gtawhip' then 'gta', 'gta'
---- and 'poly' then the rope pieces, then the balls; nil when none will: whip_core is not up). Waits: from a thread.
+--- The current look, loaded, or the next in FALLBACK that loads (nil when none will). Waits: from a thread.
 function Rope.LoadLook()
     local style = Rope.CurrentStyle()
     while style do
@@ -77,7 +72,7 @@ function Rope.LoadLook()
     return nil
 end
 
---- One look loaded (/ropebench, and a resource's own pieces under a look without pieces). Waits: from a thread.
+--- Load one look. Waits: from a thread.
 Rope.EnsureLookLoaded = ensureLookLoaded
 
 function Rope.LookGeneration() return lookGeneration end
@@ -99,8 +94,7 @@ function Rope.ReleaseLookModels()
     Rope.Mesh.ReleasePolyTextures()
 end
 
--- The look's settings changed in /whip → Settings → Rope: the thickness is read every frame (each piece
--- placed again at once); anything else draws every rope again
+-- Look settings changed: thickness and overlap just re-place the pieces; anything else redraws every rope
 Whip.onConfigChanged('Visuals', function(value, old, key)
     if value == old and type(value) ~= 'table' then return end
     if key == 'Visuals.SegmentThickness' or key == 'Visuals.SegmentOverlap' then
@@ -174,8 +168,7 @@ local function RopePoints(rope)
     local pts = rope.lookPoints or {}
     local count = (nodeCount - 1) * samples + 1
     if samples == 1 then
-        -- One point a gap: the spline at each node IS the node (at t = 0 every other term is nought), so
-        -- the nodes themselves, without its twenty-odd sums a point every frame
+        -- One point a gap: the spline at each node is the node, so skip the sums
         for k = 1, count do pts[k] = nodes[k].position end
     else
         for k = 1, count do pts[k] = SampleSpline(nodes, nodeCount, samples, k) end
@@ -186,8 +179,8 @@ local function RopePoints(rope)
 end
 Rope.RopePoints = RopePoints
 
---- Draw a rope in `style` (loaded already: Rope.LoadLook), where it lies now — a rope asleep is not
---- drawn again until it wakes. False when GTA would not make its rope (the watchdog asks again).
+--- Draw a rope in `style` (already loaded) where it lies now. False when GTA would not make its rope (the watchdog
+--- retries).
 function Rope.CreateRopeVisuals(rope, style)
     rope.props = {}
     rope.propLastPos = {}
@@ -195,8 +188,7 @@ function Rope.CreateRopeVisuals(rope, style)
 
     if style == 'segments' then
         local points = RopePoints(rope)
-        -- A resource's rope in its own pieces (its `look`, as a pump's hose's rubber), loaded before it is drawn
-        -- (client/api.lua); the rope's own when they will not load.
+        -- A resource's rope in its own pieces; the usual ones when those will not load
         local model = Rope.SegmentModel()
         local own = Rope.OwnLookModel(rope)
         if own and HasModelLoaded(own) then model = own end
@@ -206,12 +198,12 @@ function Rope.CreateRopeVisuals(rope, style)
         if not Rope.Mesh.CreateGta(rope, Rope.GtaRopeType()) then return false end
         Rope.Mesh.UpdateGta(rope, RopePoints(rope))
     elseif style == 'gtawhip' then
-        -- GTA's rope in whip's own rope type (registered as it loaded: Rope.Mesh.LoadWhipRope)
+        -- GTA's rope in whip's own rope type
         local t = Rope.Mesh.WhipRopeType()
         if not t or not Rope.Mesh.CreateGta(rope, t) then return false end
         Rope.Mesh.UpdateGta(rope, RopePoints(rope))
     elseif style == 'poly' then
-        -- Nothing to make: drawn every frame from its points (client/main.lua, Rope.Mesh.DrawPolyRopes)
+        -- Nothing to make: drawn every frame (Rope.Mesh.DrawPolyRopes)
     else
         style = 'balls'
         local nodes = rope.nodes
@@ -247,7 +239,7 @@ function Rope.UpdateRopeVisuals(rope)
     elseif rope.lookStyle == 'gta' or rope.lookStyle == 'gtawhip' then
         return Rope.Mesh.UpdateGta(rope, RopePoints(rope))
     elseif rope.lookStyle == 'poly' then
-        return   -- drawn every frame by client/main.lua, asleep and at rest too
+        return   -- drawn every frame by client/main.lua
     end
 
     local nodes = rope.nodes
@@ -283,15 +275,12 @@ end
 -- ============================================================================
 -- THE STAND-IN FOR SOMEONE HANGING OFF IT
 -- ============================================================================
--- The hanging player's own ped is hidden from every other game (whip's ped hold), and each of those games draws a
--- stand-in of them hanging from its own rope (a rope is each game's own: its nodes are a little apart on each).
---
--- On their OWN game, hanging as a ragdoll (Config.PlayerHang.Style), the body on the rope is their real ped, so the
--- camera follows the body that swings. Hanging by the animation, a stand-in hangs there too, and the hidden ped is
--- put under the hand every frame (no animation survives that).
+-- A hanging player's ped is hidden from other games, and each draws a stand-in hanging from its own copy of the rope.
+-- On their own game, a ragdoll hang uses their real ped as the body; an animation hang uses a stand-in, with the
+-- hidden ped put under the hand every frame.
 
---- A stand-in for `serverId`, dressed as `realPed` (on our own game, hanging as a ragdoll: `realPed` itself, rigged).
---- Waits (model, animation, the tie): from a thread.
+--- A stand-in for `serverId` dressed as `realPed` (our own ragdoll hang: `realPed` itself, rigged). Waits: from a
+--- thread.
 function Rope.CreatePlayerClone(serverId, realPed)
     if Rope.Clones[serverId] then return Rope.Clones[serverId].ped end
 
@@ -305,7 +294,7 @@ function Rope.CreatePlayerClone(serverId, realPed)
         local rig, why = nil, 'no node'
         if node then rig, why = Rope.HangRig.start(cloneData, rope, node.position) end
         cloneData.rigging = nil
-        -- Let go meanwhile: no rig left behind (one made after the let-go has nobody to take it down)
+        -- Let go meanwhile: no rig left behind
         if not Rope.HangingPlayers[serverId] or Rope.Clones[serverId] ~= cloneData then
             Rope.HangRig.stop(cloneData)
             return nil
@@ -341,9 +330,8 @@ function Rope.CreatePlayerClone(serverId, realPed)
     local cloneData = { ped = clonePed, realPed = realPed }
     Rope.Clones[serverId] = cloneData
 
-    -- AS A RAGDOLL (Config.PlayerHang.Style, client/hang_ragdoll.lua): GTA's Euphoria body hanging by its right hand
-    -- from the node. Could it not be (no anchor, a tie that missed), or the style is 'animation': the looped hang
-    -- animation, with no collision and no ragdoll.
+    -- Ragdoll style: a Euphoria body hanging by its right hand from the node (client/hang_ragdoll.lua). Failing
+    -- that, or the 'animation' style: the looped hang animation, no collision, no ragdoll.
     if (Config.PlayerHang.Style or 'ragdoll') == 'ragdoll' then
         local hangData = Rope.HangingPlayers[serverId]
         local rope = hangData and Rope.System.ropes[hangData.serverRopeId]
@@ -369,10 +357,10 @@ end
 function Rope.DeletePlayerClone(serverId)
     local cloneData = Rope.Clones[serverId]
     if not cloneData then return end
-    -- A rig still being made (its anchor's model loading) sees this and takes itself down (Rope.HangRig.start)
+    -- A rig still being made sees this and takes itself down
     cloneData.gone = true
     Rope.HangRig.stop(cloneData)
-    -- (Our own ped, when it was the body on the rope, is ours: never deleted)
+    -- Our own ped (a ragdoll hang's body) is never deleted
     if not cloneData.own and DoesEntityExist(cloneData.ped) then DeleteEntity(cloneData.ped) end
     Rope.Clones[serverId] = nil
 end
@@ -402,10 +390,10 @@ local function PlaceClone(cloneData, x, y, z)
     end
 end
 
---- Every frame: each hanging player's stand-in at their node, and our own ped: the body on the rope (a ragdoll hang),
---- drawn here though hidden from the others, or put with its stand-in (the camera follows our real ped).
+--- Every frame: each hanging player's stand-in at their node, and our own ped, drawn here as the body (a ragdoll
+--- hang) or put with its stand-in.
 function Rope.UpdateHangingVisuals(rope)
-    -- Not gated on PlayerHang.Enabled: a hang already on is drawn until it ends (ui.lua lets go)
+    -- Not gated on PlayerHang.Enabled: a hang already on is drawn until it ends
     local serverRopeId = rope.serverRopeId
     if not serverRopeId then return end
     local myServerId = Rope.MyServerId()
@@ -414,17 +402,15 @@ function Rope.UpdateHangingVisuals(rope)
         if hangData.serverRopeId == serverRopeId then
             local node = rope.nodes[hangData.nodeIndex]
             if node then
-                -- The spot under the node (HangSpot casts a ray): worked out only for what is put there, the animation's
-                -- stand-in and our own ped under it. A ragdoll hangs from the node itself.
+                -- The spot under the node (a ray), worked out only when something is put there
                 local x, y, z
                 local cloneData = Rope.Clones[serverId]
                 if cloneData then
-                    -- Their real ped is hidden here but may still be solid, and hangs where the stand-in does (on
-                    -- their own game it is the ragdoll): the two never touch
+                    -- Their hidden real ped may still be solid where the stand-in hangs: the two never touch
                     if not cloneData.own and DoesEntityExist(cloneData.ped) and DoesEntityExist(cloneData.realPed) then
                         SetEntityNoCollisionEntity(cloneData.ped, cloneData.realPed, true)
                     end
-                    -- A ragdoll hangs by its tie (its anchor kept at the node); the animation's stand-in is put there
+                    -- A ragdoll hangs by its tie; the animation's stand-in is put there
                     if cloneData.rig then
                         Rope.HangRig.update(cloneData, node.position)
                     elseif not cloneData.rigging then
@@ -436,8 +422,7 @@ function Rope.UpdateHangingVisuals(rope)
                 if serverId == myServerId then
                     local ped = PlayerPedId()
                     if Rope.HangOwnBody then
-                        -- The ped hold hides it from everyone; here it is the body (both natives draw it this frame
-                        -- only: the entity's, and the local player's own)
+                        -- Hidden by the ped hold but the body here: shown locally (both natives last one frame)
                         SetEntityLocallyVisible(ped)
                         SetLocalPlayerVisibleLocally(false)
                     else
@@ -495,9 +480,7 @@ local function EndString(rope, which, me)
         local label = t == 'vehicle' and 'VEH' or 'OBJ'
         local entity = rope[which .. 'Entity']
         if not entity or not DoesEntityExist(entity) then return label .. '(away)' end
-        -- Whether the rope moves it at all (a frozen prop, or a map prop not woken, is an anchor), whether
-        -- THIS game does (only the game in charge of it pulls it), and how fast it goes: a tied thing that
-        -- "will not budge" shows which it is
+        -- Whether the rope moves it at all, whether this game does (only its owner pulls it), and its speed
         local how
         if not Rope.BodyOf(rope, which) then
             how = 'anchor, not pulled'
@@ -520,7 +503,7 @@ function Rope.DrawDebugOverlay()
     for _ in pairs(Rope.System.ropes) do ropeCount = ropeCount + 1 end
     DrawDebugText(0.01, y, ('whip_rope — %d rope(s)'):format(ropeCount))
     y = y + spacing
-    -- The ground's two ways compared (Config.WorldCollision.Ground): every ray the rope casts, and the grid's points
+    -- Ground mode (Config.WorldCollision.Ground), rays a second and grid points kept
     DrawDebugText(0.01, y, ('Ground: %s | rays %d a second | grid points kept %d | links touching another rope %d%s'):format(
         Config.WorldCollision.Ground == 'grid' and 'GRID' or 'RAYS', Rope.RaysPerSecond(), Rope.GridPoints(),
         Rope.Touching or 0, Rope.Carrying() and ' (taking each other\'s weight)' or ''))
@@ -544,7 +527,7 @@ function Rope.DrawDebugOverlay()
             rope.simulated == false and 'asleep (far)' or (rope.resting and 'at rest' or 'simulated')))
         y = y + spacing
         if Rope.Xpbd.On() then
-            -- The XPBD engine: the real pull through each end, how stretched it is, a hand at its grip
+            -- XPBD: the pull through each end, the stretch, time at each grip
             local stretch = (rope.xp and rope.xp.strain or 0.0) * 100
             DrawDebugText(0.01, y, ('  XPBD %d substeps | Tension O:%.2f T:%.2f kN | Stretch %.1f%% | At grip O:%.2fs T:%.2fs'):format(
                 Rope.Xpbd.Passes(), (rope.originTension or 0) / 1000, (rope.tailTension or 0) / 1000, stretch,

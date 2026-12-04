@@ -1,15 +1,7 @@
---[[
-    whip_rope — TEST HARNESS (plain Lua 5.4, no game)
-
-    Runs the rope's real client files headlessly: a CfxLua-style vector3, stand-ins for the natives they call, and a
-    small world for them to act on (a flat ground at z = 0, boxes, ray probes, and GTA-like bodies: cars with mass,
-    rolling friction, a handbrake and a driver who holds a speed, props that slide). The loop below steps the ropes as
-    client/main.lua does: the frame's time in steps of 1/60 s at most, each rope's step, ropes against each other, the
-    once-a-frame length limit, and then "GTA" moves the bodies for the frame.
-
-    Natives nobody stood in for return nil and are counted in H.unknown (tests/run.lua prints them), so a test that
-    leans on one shows it.
-]]
+-- whip_rope test harness (plain Lua 5.4, no game): runs the rope's real client files with a CfxLua-style vector3,
+-- stand-in natives and a small world (flat ground at z = 0, boxes, ray probes, cars with mass, rolling friction, a
+-- handbrake and a driver who holds a speed, props that slide). H.run steps the ropes as client/main.lua does, then
+-- moves the bodies for the frame. Natives with no stand-in return nil and are counted in H.unknown.
 
 local H = {
     unknown = {}, events = {}, notices = {},
@@ -130,8 +122,7 @@ function H.physics(dt)
             local onGround = e.pos.z <= groundZ + 0.02
             if e.kind == 'vehicle' then
                 local vf, vr = dot(v, fwd), dot(v, right)
-                -- tyres: almost no slide sideways. In the air no tyre, brake or driver acts (a car carried under a
-                -- helicopter kept its tyres' grip sideways and could not be flown off faster than 2.5 m/s, 5 Dec)
+                -- tyres: almost no slide sideways; in the air no tyre, brake or driver acts
                 if onGround then vr = vr * math.max(0.0, 1.0 - 12.0 * dt) end
                 if not onGround then
                     e.throttle = 0.0
@@ -170,8 +161,7 @@ function H.physics(dt)
             e.pos, e.vel = p, v
         end
     end
-    -- Cars in the air bump off each other, as GTA's do (two cars hanging off one rope swing into each other; without
-    -- this they swing through each other, which no car does). Cars on the ground never meet in these tests.
+    -- Cars in the air bump off each other, as GTA's do. Cars on the ground never meet in these tests.
     local air = {}
     for _, e in pairs(W.entities) do
         if e.kind == 'vehicle' and not e.frozen and e.pos.z > e.halfHeight + 0.5 then air[#air + 1] = e end
@@ -284,8 +274,7 @@ N.ApplyForceToEntity = function(e, _, fx, fy, fz, _, _, _, _, isDirRel, _, isFor
         w = vec(fx, fy, fz)
     end
     if not isForceRel then w = w / x.mass end
-    -- As GTA does: a car feels half of any impulse given it this way (measured in game, 3 Dec: whip_test's Rope logic,
-    -- a car pushed up each frame by what gravity takes from it fell at half g, its speed set in full: client/physics.lua)
+    -- A car feels half of an impulse given this way, as GTA does (client/physics.lua)
     if x.kind == 'vehicle' then w = w * ((Rope.Phys and Rope.Phys.IMPULSE_FELT) or 0.5) end
     x.vel = x.vel + w
     x.pushed = (x.pushed or 0) + #w
@@ -355,7 +344,7 @@ N.RegisterKeyMapping = function() end
 N.TriggerEvent = function(name, ...) H.events[#H.events + 1] = { name = name, args = { ... }, local_ = true } end
 N.TriggerServerEvent = function(name, ...) H.events[#H.events + 1] = { name = name, args = { ... } } end
 N.GetCurrentResourceName = function() return 'whip_rope' end
--- A file of the resource being run (client/classic.lua reads main's engine files so), backtick hashes as CfxLua makes them
+-- A file of the resource being run (client/classic.lua reads client/classic/ so), backtick hashes as CfxLua makes them
 N.LoadResourceFile = function(_, path)
     local f = io.open((H.root or '.') .. '/' .. path, 'rb')
     if not f then return nil end
@@ -506,8 +495,8 @@ local function cfxLoad(path)
     return load(text, '@' .. path)
 end
 
---- Load the resource's files from root (this checkout by default). A file it does not have is skipped (an older copy
---- without client/xpbd.lua, for tests/trace.lua).
+--- Load the resource's files from root (this checkout by default). A file it does not have is skipped (tests/trace.lua
+--- loads copies without client/xpbd.lua).
 function H.load(root)
     root = root or ROOT
     H.root = root

@@ -1,24 +1,14 @@
--- Ropes in the Director: cards for whip_core's scenario builder, through its card API (Whip.card):
---
---   Make a Rope                     a rope between placed cars, props or spots, in the player's hand, or lying loose;
---                                   whether players may pick it up and hang off it
---   Move a Rope End                 one of its ends tied, handed over or dropped somewhere else
---   Change Rope Rules               whether players may pick it up and hang off it, from now on
---   Remove a Rope
---   Goal: Tie a Rope                on once a rope is tied to a placed car or prop (or spot), or between two
---   Goal: Hang on a Rope            on once a run player hangs off a rope, for as long as it asks
---   When a Rope Is Pulled Too Far   on once the run's rope is pulled past a stretch; it can snap
---
--- A run's ropes are kept by name (the cards' Rope field: 'rope' unless a scenario has more than one) and go when the run
--- ends (run:ended; for a builder's Test, a look every few seconds). The goals wait on the ropes' own changes
--- (Ropes.onChange), not a timer, except for a time limit, a car that goes, and how long someone has hung.
+-- Ropes in the Director: cards for whip_core's scenario builder (Whip.card): Make a Rope, Move a Rope End, Change Rope
+-- Rules, Remove a Rope, Goal: Tie a Rope, Goal: Hang on a Rope and When a Rope Is Pulled Too Far.
+-- A run's ropes are kept by name and go when the run ends. Goals wait on Ropes.onChange, with a timer only for a time
+-- limit, a car that goes, and how long someone has hung.
 
 local RES = GetCurrentResourceName()
 
-local TEST_LOOK_MS = 3000   -- how often a builder's Test with ropes out is looked for (it sends no run:ended)
+local TEST_LOOK_MS = 3000   -- how often a builder's Test with ropes out is checked (it sends no run:ended)
 local WATCH_MS = 500        -- a goal's own look: its time limit, its car, how long they have hung
 local TIE_NEAR = 2.0        -- m: an end tied this near a spot or a prop standing still is tied to it
-local GOAL_TIMEOUT = 3600   -- a goal's Give up after (its own time limit is the one players see)
+local GOAL_TIMEOUT = 3600   -- s: a goal's Give up after (players see its own time limit)
 
 local runs = {}    -- [runId] = { test, ropes = { [name] = ropeId } }
 local goals = {}   -- [callId] = a goal waiting (below)
@@ -121,8 +111,7 @@ local function endFor(card, where, thing, edge)
         if not ent then return nil, label .. ' is not out in the world' end
         return { type = 'vehicle', netId = NetworkGetNetworkIdFromEntity(ent), edge = EDGES[edge] }
     end
-    -- A prop that moves (its physics object, networked): tied to it; one standing still (each game shows its own) and a
-    -- spot: at its place
+    -- A networked prop: tied to it; a prop standing still, or a spot: tied at its place
     local propNetId = thing.kind == 'prop' and type(made) == 'table' and tonumber(made.netId)
     if propNetId then
         local ent = NetworkGetEntityFromNetworkId(propNetId)
@@ -302,7 +291,7 @@ Whip.card('rope.remove', {
 -- Goals and waits: what they share
 -- ============================================
 
---- A goal answered: what it showed taken down first (a card that has answered is refused its methods).
+--- Answer a goal, taking down its objective and clock first (an answered card's methods are refused).
 local function finish(goal, pin, src)
     if goals[goal.id] ~= goal then return end
     goals[goal.id] = nil
@@ -313,8 +302,7 @@ local function finish(goal, pin, src)
     Whip.answerCard(goal.id, pin, src and { source = src } or nil)
 end
 
---- Is `src` one of the goal's run's players? Its players as the card started, and the run asked again for one who
---- joined since.
+--- Is `src` one of the goal's run's players (the run is asked again for one who joined since)?
 local function inRun(goal, src)
     if not src then return false end
     if goal.who[src] then return true end
@@ -346,8 +334,8 @@ local function setUp(goal, card)
     return goal
 end
 
---- The goal (setUp already), waiting: its objective and clock, and its own look (a time limit, `goal.tick`) until it is
---- answered. Only from a card's run that then returns nothing: an answer in the run itself is its return.
+--- Start a set-up goal waiting: its objective, clock and own look (time limit, `goal.tick`) until answered. Call from a
+--- card's run that then returns nil.
 local function wait(goal, text, seconds)
     local card = goal.card
     goals[goal.id] = goal
@@ -478,8 +466,7 @@ Whip.card('rope.goalTie', {
     end,
     run = function(card)
         local p = card.props
-        -- A car not out in the world is Car lost; anything else wrong with a target (none picked, an NPC: Check says
-        -- so first) is the card's Didn't Work, with why
+        -- A car not out in the world is Car lost; any other bad target is the card's Didn't Work, with why
         local a, why = targetOf(card, p.target)
         if not a then
             if type(p.target) == 'table' and p.target.kind == 'vehicle' then card:log('%s', why) return 'lost' end

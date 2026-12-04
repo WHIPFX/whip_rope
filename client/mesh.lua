@@ -1,17 +1,8 @@
 --[[
-    whip_rope — HOW THE ROPE IS DRAWN, BEYOND A PROP PER NODE
-
-    'segments': one rope piece per gap between two points (the nodes, or the spline's samples).
-    The piece is whip_rope_seg (docs/whip_rope_seg.txt): a capsule SegmentLength (0.25 m) long on its
-    own +Y, centred on its origin. Each frame SetEntityMatrix puts it
-      * at the middle of the two points,
-      * with +Y along the gap, scaled to the gap's length (a stretched rope stretches its pieces).
-        With no overlap the rounded caps sit on the nodes, so neighbours meet and the strands line up;
-        overlap puts lumps on bends,
-      * with X and Z scaled by the thickness, both equally (unequal scaling breaks the lighting).
-
-    The roll is carried from piece to piece (a rotation-minimising frame), so the strand twist runs
-    across joints instead of jumping.
+    The rope looks beyond a prop per node: 'segments', 'gta', 'gtawhip' and 'poly'.
+    'segments': one whip_rope_seg piece (a capsule SegmentLength long on +Y) per gap, put each frame at the gap's
+    middle with +Y along it, scaled to its length, and X and Z scaled equally by the thickness (unequal scaling
+    breaks the lighting). The roll is carried piece to piece (a rotation-minimising frame) so the strands line up.
 ]]
 
 Rope.Mesh = {}
@@ -24,8 +15,7 @@ end
 local WORLD_UP = vector3(0.0, 0.0, 1.0)
 local WORLD_X = vector3(1.0, 0.0, 0.0)
 
---- A first "right" square to `t`: across it, level with the ground (or along X for a rope hanging
---- straight down).
+--- A first "right" square to `t` and level (or along X for a rope hanging straight down).
 local function startRight(t)
     local r = cross(t, WORLD_UP)
     local len = #r
@@ -36,13 +26,12 @@ local function startRight(t)
     return r / len
 end
 
---- Every piece's matrix along `points` (vector3s, in order), into `out[k]` = { f, r, u, at } with the
---- scales applied: f along the gap, as (its length + overlap) / the model's own length; r and u the
---- thickness (the SAME on both, or the model's lighting bends). Pure: no natives.
+--- Every piece's matrix along `points` into `out[k]` = { f, r, u, at }, scaled: f to (gap + overlap) / modelLength,
+--- r and u to the thickness. Pure: no natives.
 ---@param points vector3[]
----@param thickness number    scale on the model's own X and Z
----@param overlap number      metres added to each piece's length
----@param modelLength number  the model's own length along +Y (metres)
+---@param thickness number    scale on the model's X and Z
+---@param overlap number      m added to each piece's length
+---@param modelLength number  m: the model's length along +Y
 function Rope.Mesh.Frames(points, thickness, overlap, out, modelLength)
     out = out or {}
     modelLength = modelLength or 1.0
@@ -78,7 +67,7 @@ end
 -- THE PIECES ON THIS GAME
 -- ============================================================================
 
---- The pieces for a rope, of `model` (loaded already: client/visuals.lua's Rope.LoadLook).
+--- Make a rope's pieces of `model` (already loaded).
 function Rope.Mesh.Create(rope, pointCount, model)
     rope.segments = {}
     rope.segmentFrames = {}
@@ -96,8 +85,7 @@ function Rope.Mesh.Create(rope, pointCount, model)
     end
 end
 
---- Deletes only our own pieces (checked by the model they were made with, which the shadows setting may
---- have changed since), never whatever a stale handle now names.
+--- Deletes only our own pieces (checked by model), never whatever a stale handle now names.
 function Rope.Mesh.Delete(rope)
     local model = rope.segmentModel
     for _, prop in ipairs(rope.segments or {}) do
@@ -110,8 +98,7 @@ end
 -- ============================================================================
 -- GTA'S OWN ROPE, PINNED ALONG OURS (Config.Visuals.Style = 'gta')
 -- ============================================================================
--- One of GTA's ropes with every vertex pinned each frame along ours: one continuous textured tube, no
--- props or seams, and no physics of its own. Drawing only; our simulation and sync are unchanged.
+-- A GTA rope with every vertex pinned along ours each frame: one seamless tube, drawing only.
 
 local ropeTexturesLoaded = false
 
@@ -136,13 +123,13 @@ local function along(points, cum, s, k)
 end
 Rope.Mesh.Along = along
 
---- GTA's rope of `ropeType` for one of ours (its textures loaded already: Rope.Mesh.EnsureGtaTextures).
+--- GTA's rope of `ropeType` for one of ours (textures already loaded).
 function Rope.Mesh.CreateGta(rope, ropeType)
     if not ropeTexturesLoaded then return false end
     local a = rope.nodes[1].position
     local len = (#rope.nodes - 1) * Rope.LinkLength(rope)
     local handle = AddRope(a.x, a.y, a.z, 0.0, 0.0, 0.0, len, ropeType or 4,
-        ---@diagnostic disable-next-line: redundant-parameter -- the last (0) is the native's unkPtr, passed in by FiveM; the natives library leaves it out
+        ---@diagnostic disable-next-line: redundant-parameter -- the last (0) is the native's unkPtr, missing from the natives library
         len, 0.5, 0.0, false, false, false, 1.0, false, 0)
     if not handle or not DoesRopeExist(handle) then return false end
     RopeSetUpdatePinverts(handle)
@@ -201,7 +188,7 @@ function Rope.Mesh.Update(rope, points)
         end
     end
     if not any then return end
-    -- A rope with its own look keeps that look's thickness (its piece is made at its size: a pump's hose)
+    -- A rope with its own look keeps that look's thickness
     local look = rope.opts and rope.opts.look
     local thickness = look and (look.thickness or 1.0) or Config.Visuals.SegmentThickness or 1.0
     local frames = Rope.Mesh.Frames(points, thickness,
@@ -224,18 +211,15 @@ end
 -- ============================================================================
 -- GTA'S OWN ROPE IN WHIP'S LOOK (Config.Visuals.Style = 'gtawhip')
 -- ============================================================================
--- GTA's rope renderer with a rope type of our own: whip's textures, radius and sides, registered with REGISTER_ROPE_DATA
--- (a FiveM native; its values are those of common:/data/ropedata.xml). Drawn as 'gta' is (Rope.Mesh.CreateGta and
--- Rope.Mesh.UpdateGta): one rope object a rope, no entities, lit and shadowed by the game's own rope shader.
--- The game holds a fixed number of rope types and forgets none until the session ends, and registering one puts its rope
--- textures back to loading. So a type is registered once for each set of settings and kept (at most MAX_TYPES; past
--- that the last is reused), and GTA's rope textures are loaded again after each.
+-- GTA's rope renderer with a rope type of our own (REGISTER_ROPE_DATA: whip's textures, radius and sides), drawn as
+-- 'gta' is. The game holds a fixed number of rope types until the session ends, and registering one unloads the rope
+-- textures, so each set of settings is registered once (at most MAX_TYPES, then the last is reused).
 
 local MAX_TYPES = 6
 local whipTypes = {}      -- [the settings, as one string] = rope type
 local whipTypeCount = 0
 local whipTypeNow = nil   -- the type for the settings now (Rope.Mesh.LoadWhipRope)
-local poolFull = false    -- the game took no more: not asked again this session (FiveM warns in F8 each time)
+local poolFull = false    -- the game took no more: not asked again (FiveM warns in F8 each time)
 
 local function whipSettings()
     local v = Config.Visuals
@@ -259,9 +243,8 @@ local function whipKey(w)
         w.falloff, w.shine, w.bump }, '|')
 end
 
---- Whip's rope type for the settings now, registered with GTA when it is new, and GTA's rope textures loaded (whip's
---- own texture dictionary first, where they can be found). False when the game takes no more rope types (FiveM says so
---- in F8) or the textures will not load. Waits: from a thread.
+--- Whip's rope type for the settings now (registered if new), with the rope textures loaded (whip's dictionary
+--- first). False when the game takes no more rope types or the textures won't load. Waits: from a thread.
 function Rope.Mesh.LoadWhipRope()
     local w = whipSettings()
     local key = whipKey(w)
@@ -279,7 +262,7 @@ function Rope.Mesh.LoadWhipRope()
             if type(t) == 'number' then
                 whipTypes[key] = t
                 whipTypeCount = whipTypeCount + 1
-                -- Registering put GTA's rope textures back to loading: loaded again below, with ours among them
+                -- Registering unloads the rope textures: loaded again below
                 ropeTexturesLoaded = false
             else
                 poolFull = true
@@ -297,16 +280,13 @@ function Rope.Mesh.WhipRopeType() return whipTypeNow end
 -- ============================================================================
 -- DRAWN TRIANGLES (Config.Visuals.Style = 'poly')
 -- ============================================================================
--- The rope drawn every frame from textured triangles (DRAW_TEXTURED_POLY_WITH_THREE_COLOURS), with no entity and no GTA
--- rope: nothing for the game to keep, move or sync. Nothing stays on screen once it stops being drawn, so client/main.lua
--- draws these every frame, ropes asleep or at rest too, while they are within PolyDistance of the camera.
--- A drawn triangle takes no light or shadow of its own, so the light is baked into each corner's colour: brighter facing
--- the camera and the sky, darker at the rope's edges, dimmer at night. The texture is the rope pieces' own.
+-- Textured triangles, no entities, drawn every frame (asleep or at rest too) within PolyDistance of the camera.
+-- They take no light of their own, so it is baked into each corner's colour: brighter facing the camera and the sky,
+-- darker at the edges, dimmer at night.
 --   PolySides 1   a strip turned to face the camera: 2 triangles a gap
 --   PolySides 2   the same strip with a centre line, shaded round: 4 a gap
 --   PolySides 3+  a tube of that many sides, only the sides facing the camera drawn
--- GTA shows a drawn triangle from one side only: PolyFaces says which ('front': the corners turn anticlockwise seen from
--- the camera; 'back': clockwise; 'both': each drawn twice, one of each).
+-- A triangle shows from one side only: PolyFaces picks 'front' (anticlockwise from the camera), 'back' or 'both'.
 
 local DRAW_TRI_HASH = 0x736D7AA1B750856B   -- DRAW_TEXTURED_POLY_WITH_THREE_COLOURS (b877+)
 local drawTri = DrawTexturedPolyWithThreeColours or function(...) Citizen.InvokeNative(DRAW_TRI_HASH, ...) end
@@ -523,7 +503,7 @@ function Rope.Mesh.DrawPoly(rope, points)
     return 1
 end
 
---- Every rope drawn from triangles, this frame (client/main.lua, every frame: asleep and at rest too).
+--- Draw every triangle rope this frame (asleep and at rest too).
 function Rope.Mesh.DrawPolyRopes(ropes)
     for _, rope in pairs(ropes) do
         if rope.lookStyle == 'poly' and rope.lookReady then
