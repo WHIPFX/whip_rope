@@ -173,8 +173,8 @@ end
 RegisterNetEvent('whip_rope:lag', function(map)
     if type(map) ~= 'table' then return end
     local lag = {}
-    for id, s in pairs(map) do
-        id, s = tonumber(id), tonumber(s)
+    for key, secs in pairs(map) do
+        local id, s = tonumber(key), tonumber(secs)
         if id and s and s >= 0 then lag[id] = math.min(s, 2.0) end
     end
     Rope.Lag = lag

@@ -49,7 +49,7 @@ end
 
 --- A rope back into a player's pockets (coiled up, or owed). Answers where it went, or false.
 function Ropes.giveItem(source, amount, reason)
-    local where, err = Whip.core:AddItem(source, Config.Item.Name, amount or 1, nil, reason)
+    local where, err = Whip.core:AddItem(source, Config.Item.Name, amount or 1, false, reason)
     if not where then
         print(('[whip_rope] could not give %s rope(s) back to %s: %s'):format(tostring(amount or 1),
             tostring(source), tostring(err)))
