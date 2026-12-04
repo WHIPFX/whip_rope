@@ -548,9 +548,13 @@ Whip.command('ropes', { dev = true, whileDead = true }, function()
             if e.type == 'vehicle' or e.type == 'object' then return ('%s (net %s)'):format(e.type, tostring(e.netId)) end
             return e.type
         end
+        -- (A resource's rope has owner 0, and FiveM's Enhanced server throws from GetPlayerName for an id no player
+        -- can hold: only 1-65535 is asked)
+        local owner = tonumber(rope.owner) or 0
+        local name = rope.byResource and ('resource ' .. tostring(rope.byResource))
+            or (owner >= 1 and owner <= 65535 and GetPlayerName(owner)) or '?'
         print(('  #%d  owner %s (%s)  origin: %s  tail: %s  %ds old'):format(id,
-            GetPlayerName(rope.owner) or '?', tostring(rope.owner), say(rope.origin), say(rope.tail),
-            os.time() - rope.createdAt))
+            name, tostring(rope.owner), say(rope.origin), say(rope.tail), os.time() - rope.createdAt))
         n = n + 1
     end
     print(('%d rope(s); %d player(s) hanging'):format(n, (function()

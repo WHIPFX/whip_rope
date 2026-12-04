@@ -90,8 +90,11 @@ local function endOf(e)
     if type(e) ~= 'table' then return nil, 'an end is a table: { type = ... }' end
     local t = e.type
     if t == 'held' then
+        -- Someone online now (FiveM's Enhanced server throws from its player natives for an id no player can hold)
         local src = tonumber(e.heldBy)
-        if not src then return nil, 'a held end names heldBy (a player)' end
+        if not src or src < 1 or src > 65535 or not GetPlayerName(src) then
+            return nil, 'a held end names heldBy (a player online now)'
+        end
         return { type = 'held', heldBy = src }
     elseif t == 'fixed' then
         local pos = vec(e.pos)
@@ -101,8 +104,9 @@ local function endOf(e)
     elseif t == 'vehicle' then
         local netId = tonumber(e.netId)
         if not netId or netId <= 0 then return nil, 'a vehicle end names netId' end
-        if e.edge ~= nil and e.edge ~= 'front' and e.edge ~= 'back' then return nil, "a vehicle end's edge is 'front' or 'back'" end
-        return { type = 'vehicle', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 }, edge = e.edge }
+        if e.edge and e.edge ~= 'front' and e.edge ~= 'back' then return nil, "a vehicle end's edge is 'front' or 'back'" end
+        return { type = 'vehicle', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 },
+            edge = e.edge or nil }
     elseif t == 'object' then
         local netId = tonumber(e.netId) or 0
         local out = { type = 'object', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 } }
