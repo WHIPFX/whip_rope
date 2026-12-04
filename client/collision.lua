@@ -27,7 +27,8 @@ local function SyncProbe(x1, y1, z1, x2, y2, z2, flags, ignoreEntity)
     local handle = StartExpensiveSynchronousShapeTestLosProbe(
         x1, y1, z1, x2, y2, z2, flags, ignoreEntity or 0, 4)
     local _, hit, hitPos, hitNormal, hitEntity = GetShapeTestResult(handle)
-    return hit == 1, hitPos, hitNormal, hitEntity
+    -- (hit is 1 or 0 through FiveM's usual native calls, true or false through its faster ones: use_experimental_fxv2_oal)
+    return hit == 1 or hit == true, hitPos, hitNormal, hitEntity
 end
 Rope.SyncProbe = SyncProbe
 
