@@ -290,7 +290,7 @@ function Rope.CreatePlayerClone(serverId, realPed)
         local node = rope and rope.nodes[hangData.nodeIndex]
         local cloneData = { ped = realPed, realPed = realPed, own = true, rigging = true }
         Rope.Clones[serverId] = cloneData
-        ---@type table|nil, string|nil
+        ---@type table|false|nil, string|nil
         local rig, why = nil, 'no node'
         if node then rig, why = Rope.HangRig.start(cloneData, rope, node.position) end
         cloneData.rigging = nil

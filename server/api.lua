@@ -23,8 +23,8 @@
       SetRopeEnd(id, which, end)    moves end 'origin' | 'tail': true, or false and why
       SetRopeRules(id, rules)       { take?, hang?, stretch? } from now on (stretch false stops the watch): true, or
                                     false and why
-      RemoveRope(id)                takes it away: true, or false
-      GetRope(id)                   { kind, origin, tail, length }, or nil
+      RemoveRope(id)                takes it away: true, or false and why
+      GetRope(id)                   { kind, origin, tail, length }, or false and why
 
     A resource's rope stays when its player leaves, goes when the resource stops, and is never an item.
 
@@ -34,7 +34,7 @@
     or died; a locked rope's end stays theirs till the resource moves it.
 
     Client exports (client/api.lua):
-      GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or nil
+      GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or false and why
       GetRopeTension(id), GetRopeState(id), GetRopeNode(id, index)   how hard it pulls, its state, where a node is
       HangOnRope(id, node?), LetGoOfRope(), GetHangState()   this player hangs off it, lets go, and their hang state
 ]]
@@ -165,10 +165,8 @@ function Ropes.create(spec, resource)
         nodes = MAX_NODES
     end
 
-    local id = Ropes.nextId
-    Ropes.nextId = id + 1
     local rope = {
-        id = id, owner = tonumber(spec.player) or 0, createdAt = os.time(),
+        owner = tonumber(spec.player) or 0, createdAt = os.time(),
         kind = type(spec.kind) == 'string' and spec.kind:sub(1, 32) or nil,
         nodes = nodes, link = length / (nodes - 1),
         origin = origin, tail = tail,
@@ -181,9 +179,7 @@ function Ropes.create(spec, resource)
     for _, which in ipairs({ 'origin', 'tail' }) do
         if rope[which].type == 'free' and not rope[which].at then rope[which].at = rope.originPosition end
     end
-    Ropes.all[id] = rope
-    TriggerClientEvent('whip_rope:spawned', -1, Ropes.payload(rope))
-    return id
+    return Ropes.add(rope)
 end
 
 --- Move one end of `resource`'s rope.
@@ -226,7 +222,7 @@ end
 --- Take `resource`'s rope away.
 function Ropes.removeOwn(id, resource)
     local rope = Ropes.all[tonumber(id)]
-    if not rope or rope.byResource ~= resource then return false end
+    if not rope or rope.byResource ~= resource then return false, 'not your rope' end
     Ropes.remove(rope.id)
     return true
 end
@@ -255,7 +251,7 @@ end)
 
 exports('GetRope', function(id)
     local rope = Ropes.all[tonumber(id)]
-    if not rope then return nil end
+    if not rope then return false, 'no such rope' end
     return { kind = rope.kind, origin = rope.origin, tail = rope.tail, length = Ropes.length(rope) }
 end)
 

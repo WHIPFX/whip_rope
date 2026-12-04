@@ -124,14 +124,14 @@ end
 --- (kept on cloneData.rig), or nil and why.
 function Rope.HangRig.start(cloneData, rope, nodePos)
     local ped = cloneData.ped
-    if not DoesEntityExist(ped) then return nil, 'no stand-in' end
+    if not DoesEntityExist(ped) then return false, 'no stand-in' end
     local driven = cfg().Point == 'driven'
     local anchor = makeAnchor(nodePos)
-    if not anchor then return nil, 'no anchor' end
+    if not anchor then return false, 'no anchor' end
     -- Let go while the anchor's model loaded: never tie a body nobody hangs any more
     if cloneData.gone then
         DeleteEntity(anchor)
-        return nil, 'gone while it was made'
+        return false, 'gone while it was made'
     end
     local rig = { ped = ped, anchor = anchor, driven = driven, hand = cfg().Hand or 'free', task = task(),
                   startedAt = GetGameTimer(), lastNm = 0, tied = false, stillFrames = 0 }
@@ -142,7 +142,7 @@ function Rope.HangRig.start(cloneData, rope, nodePos)
     SetPedCanRagdoll(ped, true)
     SetPedToRagdoll(ped, KEEP_MS, KEEP_MS, rig.task, false, false, false)
     Wait(0); Wait(0)
-    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return nil, 'gone while it was made' end
+    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return false, 'gone while it was made' end
 
     rig.bone = boneOf(ped)
     local locked = rig.hand == 'locked'
@@ -155,12 +155,12 @@ function Rope.HangRig.start(cloneData, rope, nodePos)
     tie(rig, locked)
     rig.settleFrom = GetGameTimer()
     Wait(0); Wait(0)
-    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return nil, 'gone while it was made' end
+    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return false, 'gone while it was made' end
 
     -- The hand must be at the node (a tie that missed pulls the body to 0, 0, 0)
     if #(GetPedBoneCoords(ped, R_HAND, 0.0, 0.0, 0.0) - GetEntityCoords(anchor)) > TIE_MISS then
         Rope.HangRig.stop(cloneData)
-        return nil, 'the tie missed'
+        return false, 'the tie missed'
     end
     rig.tied = true
     sendNm(ped, 0, {})   -- stopAllBehaviours, then the grab and dangle (if they are set)

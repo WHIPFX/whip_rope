@@ -24,12 +24,9 @@ local function onUse(source, player)
     if why then return false, why end   -- kept, and said
 
     local at = Ropes.pedPos(source)
-    local id = Ropes.nextId
-    Ropes.nextId = id + 1
     -- Its size is fixed now: every game builds it from these, so a later settings change never resizes it
     local nodes = math.max(2, math.floor(Config.Rope.SegmentCount))
-    local rope = {
-        id = id,
+    local id = Ropes.add({
         owner = source,
         ownerCharId = player and player.charId or nil,
         createdAt = os.time(),
@@ -38,10 +35,8 @@ local function onUse(source, player)
         tail = { type = 'free' },
         nodes = nodes,
         link = Config.Rope.Length / (nodes - 1),
-    }
-    Ropes.all[id] = rope
+    })
     Ropes.debug('rope', id, 'put out by', source)
-    TriggerClientEvent('whip_rope:spawned', -1, Ropes.payload(rope))
     return true   -- the item is used up: the rope is out
 end
 

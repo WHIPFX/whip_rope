@@ -82,7 +82,7 @@ local function carOf(made)
         ent = type(v) == 'table' and v.entity or nil
     end
     local netId = tonumber(made.netId)
-    if (not ent or ent == 0) and netId then ent = NetworkGetEntityFromNetworkId(netId) end
+    if (not ent or ent == 0) and netId then ent = Ropes.entityOf(netId) end
     if ent and ent ~= 0 and DoesEntityExist(ent) then return ent end
     return nil
 end
@@ -114,8 +114,7 @@ local function endFor(card, where, thing, edge)
     -- A networked prop: tied to it; a prop standing still, or a spot: tied at its place
     local propNetId = thing.kind == 'prop' and type(made) == 'table' and tonumber(made.netId)
     if propNetId then
-        local ent = NetworkGetEntityFromNetworkId(propNetId)
-        if ent and ent ~= 0 and DoesEntityExist(ent) then return { type = 'object', netId = propNetId } end
+        if Ropes.entityOf(propNetId) then return { type = 'object', netId = propNetId } end
     end
     local c = thing.coords
     if type(c) ~= 'table' or not c.x then return nil, label .. ' has no place' end

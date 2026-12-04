@@ -25,7 +25,17 @@ local function holds(source, rope, which)
     return e.type == 'held' and e.heldBy == source
 end
 
+--- The rope whose `which` end `source` holds, or nil and why (nil: no reason to show).
+local function heldRope(source, ropeId, which)
+    local rope = Ropes.all[ropeId]
+    if not rope then return nil, 'That rope is gone' end
+    if not holds(source, rope, which) then return nil end
+    return rope
+end
+
 local function tieReach() return (Config.Rules.Reach or 3.0) + 7.0 end   -- the client's reach, plus ping
+local TIE_SIZE = 4.0     -- m: added to the reach for a car's or prop's size
+local POINT_REACH = 15.0 -- m: the most a tie point may be from the middle of what it is on
 
 -- ============================================================================
 -- THE ENDS
@@ -61,9 +71,8 @@ end
 
 -- Put the held end down at a spot on the ground
 local function onPlace(source, _, ropeId, which, x, y, z)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me or #(me - vector3(x, y, z)) > 10.0 then return refuse(source, ropeId, 'Too far away') end
 
@@ -74,9 +83,8 @@ end
 
 -- Tie the held end to the map (a wall, a rock, the ground) at the spot the player aims at
 local function onTieMap(source, _, ropeId, which, x, y, z)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     if Config.Rules.TieToMap == false then return refuse(source, ropeId, "Ropes can't be tied to the map here") end
     local me = Ropes.pedPos(source)
     if not me or #(me - vector3(x, y, z)) > tieReach() then return refuse(source, ropeId, 'Too far away') end
@@ -88,24 +96,20 @@ end
 
 -- Let the held end go: it hangs loose where it is
 local function onRelease(source, _, ropeId, which)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     rope[which] = Ropes.loose(rope[which])   -- where their hand was
     Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
 end
 
 -- Tie the held end to a car, at a point on it
 local function onTieVehicle(source, _, ropeId, which, netId, ox, oy, oz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
-    local vehicle = NetworkGetEntityFromNetworkId(netId)
-    if not vehicle or vehicle == 0 or not DoesEntityExist(vehicle) or GetEntityType(vehicle) ~= 2 then
-        return refuse(source, ropeId, "That car isn't there")
-    end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
+    local vehicle = Ropes.entityOf(netId, 2)
+    if not vehicle then return refuse(source, ropeId, "That car isn't there") end
     local me = Ropes.pedPos(source)
-    if not me or #(me - GetEntityCoords(vehicle)) > tieReach() + 4.0 then
+    if not me or #(me - GetEntityCoords(vehicle)) > tieReach() + TIE_SIZE then
         return refuse(source, ropeId, 'Too far away')
     end
     if Config.Rules.NeedKeysToTie and not exports.whip_core:HasVehicleKey(source, { netId = netId }) then
@@ -123,14 +127,13 @@ end
 -- Tie the held end to a car only this player's game has (a whip_scenes car, not networked). The server can't see
 -- it, so it only checks reach; no keys check (whip keeps none for it).
 local function onTieLocalVehicle(source, _, ropeId, which, model, wx, wy, wz, ox, oy, oz, px, py, pz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me then return refuse(source, ropeId) end
     local worldPos, point = vector3(wx, wy, wz), vector3(px, py, pz)
-    if #(me - worldPos) > tieReach() + 4.0 then return refuse(source, ropeId, 'Too far away') end
-    if #(point - worldPos) > 15.0 then return refuse(source, ropeId) end
+    if #(me - worldPos) > tieReach() + TIE_SIZE then return refuse(source, ropeId, 'Too far away') end
+    if #(point - worldPos) > POINT_REACH then return refuse(source, ropeId) end
 
     rope[which] = {
         type = 'vehicle', netId = 0, model = model, localTo = source,
@@ -142,26 +145,23 @@ end
 
 -- Tie the held end to a prop: a networked one (netId) or one of the map's (its model, where it stands)
 local function onTieObject(source, _, ropeId, which, netId, model, wx, wy, wz, ox, oy, oz, px, py, pz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me then return refuse(source, ropeId) end
 
     local worldPos = vector3(wx, wy, wz)
     if netId > 0 then
         -- Networked: the server knows where it is and what it is
-        local object = NetworkGetEntityFromNetworkId(netId)
-        if not object or object == 0 or not DoesEntityExist(object) or GetEntityType(object) ~= 3 then
-            return refuse(source, ropeId, "That isn't there")
-        end
+        local object = Ropes.entityOf(netId, 3)
+        if not object then return refuse(source, ropeId, "That isn't there") end
         worldPos = GetEntityCoords(object)
         model = GetEntityModel(object)
     end
     -- A map prop the server cannot see: kept within reach of the player, its tie point on it
-    if #(me - worldPos) > tieReach() + 4.0 then return refuse(source, ropeId, 'Too far away') end
+    if #(me - worldPos) > tieReach() + TIE_SIZE then return refuse(source, ropeId, 'Too far away') end
     local point = vector3(px, py, pz)
-    if #(point - worldPos) > 15.0 then return refuse(source, ropeId) end
+    if #(point - worldPos) > POINT_REACH then return refuse(source, ropeId) end
 
     rope[which] = {
         type = 'object', netId = netId, model = model,
@@ -189,8 +189,8 @@ local function movedBy(source, e)
     if e.type ~= 'vehicle' and e.type ~= 'object' then return false end
     local netId = tonumber(e.netId) or 0
     if netId <= 0 then return e.localTo == source end   -- a car only that game has
-    local entity = NetworkGetEntityFromNetworkId(netId)
-    return entity ~= 0 and DoesEntityExist(entity) and NetworkGetEntityOwner(entity) == source
+    local entity = Ropes.entityOf(netId)
+    return entity ~= nil and NetworkGetEntityOwner(entity) == source
 end
 
 local function onSnap(source, _, ropeId, which)
@@ -465,9 +465,9 @@ CreateThread(function()
             for _, which in ipairs(WHICH) do
                 local e = rope[which]
                 if (e.type == 'vehicle' or e.type == 'object') and (e.netId or 0) > 0 then
-                    local entity = NetworkGetEntityFromNetworkId(e.netId)
+                    local entity = Ropes.entityOf(e.netId)
                     local seen = rope.seen and rope.seen[which]
-                    if not entity or entity == 0 or not DoesEntityExist(entity) then
+                    if not entity then
                         rope[which] = Ropes.loose(e, seen and seen.netId == e.netId and seen.at or nil)
                         changed[which] = true
                     else

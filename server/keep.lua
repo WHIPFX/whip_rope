@@ -21,8 +21,8 @@ local HAND, DRIVER = 1, 2   -- who wins when two would keep one thing
 
 --- The player whose game drives this car, or nil, and how: 'seat' (at its wheel) or 'take' (a Director take).
 local function driverOf(netId)
-    local veh = NetworkGetEntityFromNetworkId(netId)
-    if not veh or veh == 0 or not DoesEntityExist(veh) then return nil end
+    local veh = Ropes.entityOf(netId)
+    if not veh then return nil end
     local ped = GetPedInVehicleSeat(veh, -1)
     if ped and ped ~= 0 and IsPedAPlayer(ped) then
         local src = NetworkGetEntityOwner(ped)   -- a player's ped is their own game's
@@ -163,8 +163,8 @@ local function moverOf(e)
         if driver then return driver end
     end
     if Keepers.of[netId] then return Keepers.of[netId] end
-    local entity = NetworkGetEntityFromNetworkId(netId)
-    if not entity or entity == 0 or not DoesEntityExist(entity) then return nil end
+    local entity = Ropes.entityOf(netId)
+    if not entity then return nil end
     local owner = NetworkGetEntityOwner(entity)
     return owner and owner > 0 and owner or nil
 end
@@ -257,8 +257,8 @@ local function nameOf(src) return ('%s (%d)'):format(GetPlayerName(src) or '?', 
 function Keepers.watch()
     local now = GetGameTimer()
     for netId, w in pairs(Keepers.watched) do
-        local e = NetworkGetEntityFromNetworkId(netId)
-        local kind = e and e ~= 0 and DoesEntityExist(e) and GetEntityType(e) or 0
+        local e = Ropes.entityOf(netId)
+        local kind = e and GetEntityType(e) or 0
         if (kind ~= 2 and kind ~= 3) or (not Keepers.of[netId] and now - w.keptAt > FORGET_MS) then
             Keepers.watched[netId] = nil
         else

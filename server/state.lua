@@ -40,6 +40,26 @@ function Ropes.pedPos(source)
     return GetEntityCoords(ped)
 end
 
+--- The entity of a network id, or nil (none, gone, or not of `entityType`: 2 a vehicle, 3 an object).
+function Ropes.entityOf(netId, entityType)
+    netId = tonumber(netId)
+    if not netId or netId <= 0 then return nil end
+    local e = NetworkGetEntityFromNetworkId(netId)
+    if not e or e == 0 or not DoesEntityExist(e) then return nil end
+    if entityType and GetEntityType(e) ~= entityType then return nil end
+    return e
+end
+
+--- A new rope kept and sent to every game: gives it its id, and answers it.
+function Ropes.add(rope)
+    local id = Ropes.nextId
+    Ropes.nextId = id + 1
+    rope.id = id
+    Ropes.all[id] = rope
+    TriggerClientEvent('whip_rope:spawned', -1, Ropes.payload(rope))
+    return id
+end
+
 --- A rope's length: from its own node count and link length, as it was made.
 function Ropes.length(rope)
     return (rope.nodes - 1) * rope.link
@@ -85,8 +105,8 @@ function Ropes.endPos(e)
     elseif e.type == 'vehicle' and (e.netId or 0) == 0 then
         return nil
     elseif e.type == 'vehicle' or (e.type == 'object' and (e.netId or 0) > 0) then
-        local entity = NetworkGetEntityFromNetworkId(e.netId)
-        if entity and entity ~= 0 and DoesEntityExist(entity) then
+        local entity = Ropes.entityOf(e.netId)
+        if entity then
             -- The offset turned by the heading only (pitch and roll left out)
             local c = GetEntityCoords(entity)
             local o = e.offset or { x = 0.0, y = 0.0, z = 0.0 }

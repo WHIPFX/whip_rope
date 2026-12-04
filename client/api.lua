@@ -47,31 +47,35 @@ function Rope.HeldPropEnd(rope, heldBy)
     return GetOffsetFromEntityInWorldCoords(n, o.x + 0.0, o.y + 0.0, o.z + 0.0)
 end
 
---- The car or prop a rope's end is tied to on this game, or nil (not tied, not streamed in, or no such rope).
+--- The car or prop a rope's end is tied to on this game, or false and why (not tied, not streamed in, no such rope).
 ---@param id number   the rope's id from CreateRope
 ---@param which string 'origin' | 'tail'
----@return number|nil entity
+---@return number|false entity
+---@return string|nil why
 exports('GetRopeEndEntity', function(id, which)
     local rope = Rope.GetRopeByServerId(tonumber(id))
-    if not rope or (which ~= 'origin' and which ~= 'tail') then return nil end
+    if not rope then return false, 'no such rope here' end
+    if which ~= 'origin' and which ~= 'tail' then return false, "which is 'origin' or 'tail'" end
     local entity = rope[which .. 'Entity']
     if entity and DoesEntityExist(entity) then return entity end
-    return nil
+    return false, 'not tied to a car or prop here'
 end)
 
---- The pull at each end now (N: XPBD's tension, or Classic's pull on a car or prop there), or false and why.
+--- The pull at each end (N): XPBD's tension through it, or the Verlet engines' pull on a car or prop there.
+local function pullsOf(rope)
+    local xpbd = Rope.Xpbd.On()
+    return (xpbd and rope.originTension or rope.originPullN) or 0.0, (xpbd and rope.tailTension or rope.tailPullN) or 0.0
+end
+
+--- The pull at each end now, or false and why.
 ---@param id number   the rope's id from CreateRope
 ---@return table|false tension { origin = N, tail = N, engine = 'classic' | 'verlet' | 'xpbd' }
 ---@return string|nil why
 exports('GetRopeTension', function(id)
     local rope = Rope.GetRopeByServerId(tonumber(id))
     if not rope then return false, 'no such rope here' end
-    local xpbd = Rope.Xpbd.On()
-    return {
-        origin = (xpbd and rope.originTension or rope.originPullN) or 0.0,
-        tail = (xpbd and rope.tailTension or rope.tailPullN) or 0.0,
-        engine = Rope.Engine(),
-    }
+    local origin, tail = pullsOf(rope)
+    return { origin = origin, tail = tail, engine = Rope.Engine() }
 end)
 
 --- A rope's state here for tests and tools (stretch, end pulls, node speeds, rest), or false and why.
@@ -85,10 +89,13 @@ exports('GetRopeState', function(id)
     local n = #nodes
     local length = (n - 1) * Rope.LinkLength(rope)
     local span = n > 1 and #(nodes[n].position - nodes[1].position) or 0.0
-    -- Each node's speed since this was last asked (over its last step the first time)
+    -- Each node's speed since the calling resource last asked (over its last step the first time)
     local now = GetGameTimer()
-    local seen = rope.stateSeen
-    local elapsed = seen and (now - rope.stateSeenAt) / 1000.0 or 0.0
+    local who = GetInvokingResource() or GetCurrentResourceName()
+    rope.stateSeen = rope.stateSeen or {}
+    local last = rope.stateSeen[who]
+    local seen = last and last.snap
+    local elapsed = seen and (now - last.at) / 1000.0 or 0.0
     if not seen or #seen ~= n or elapsed <= 0.0 or elapsed > 1.0 then seen = nil end
     local dt = rope.lastStepDt or Rope.Const.REF_DT
     if dt <= 0 then dt = Rope.Const.REF_DT end
@@ -108,7 +115,8 @@ exports('GetRopeState', function(id)
             if v > top then top = v end
         end
     end
-    if elapsed > 0.0 or not rope.stateSeen then rope.stateSeen, rope.stateSeenAt = snap, now end
+    if elapsed > 0.0 or not last then rope.stateSeen[who] = { snap = snap, at = now } end
+    local origin, tail = pullsOf(rope)
     return {
         engine = Rope.Engine(),
         simulated = rope.simulated ~= false,
@@ -118,8 +126,8 @@ exports('GetRopeState', function(id)
         span = span,
         stretch = length > 0 and span / length - 1.0 or 0.0,
         -- the pull on each end (N): XPBD's tension through it, classic's pull on what is tied there
-        origin = (Rope.Xpbd.On() and rope.originTension or rope.originPullN) or 0.0,
-        tail = (Rope.Xpbd.On() and rope.tailTension or rope.tailPullN) or 0.0,
+        origin = origin,
+        tail = tail,
         -- what a car or prop there is pulled with (N), both engines
         originPull = rope.originPullN or 0.0,
         tailPull = rope.tailPullN or 0.0,
@@ -158,7 +166,6 @@ end)
 
 --- Hang this game's player off rope `id` from `node` (2 .. last but one; nearest if nil): true, or false and why.
 exports('HangOnRope', function(id, node)
-    if not Rope.GetRopeByServerId(tonumber(id)) then return false, 'no such rope here' end
     return Rope.HangOnRope(tonumber(id), node)
 end)
 
