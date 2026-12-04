@@ -76,6 +76,9 @@ Rope = {
     Util = {},
     UI = {},   -- client/ui.lua: whip's prompts and the hint capsule
 
+    -- A rope's two ends, for loops over them (never changed)
+    ENDS = { 'origin', 'tail' },
+
     -- The loop's frame number, for what is read once a frame
     Frame = 0,
 }

@@ -28,14 +28,7 @@ local MOVING = 0.2
 -- Does this game move what that end is tied to, and is it moving? (only the owner of a car pulls it; a car only this
 -- game has, a scene's, only this game can)
 local function weMoveEnd(rope, which)
-    local t = rope[which .. 'Type']
-    if t ~= 'vehicle' and t ~= 'object' then return false end
-    local entity = rope[which .. 'Entity']
-    if entity == nil or not DoesEntityExist(entity) then return false end
-    if GetEntitySpeed(entity) < MOVING then return false end
-    -- (A take car's copy is this game's own, but the rope never moves it: not a reason to simulate here)
-    if not NetworkGetEntityIsNetworked(entity) then return t == 'vehicle' and not Rope.CopyOf[entity] end
-    return NetworkGetEntityOwner(entity) == PlayerId()
+    return Rope.Phys.movesHere(rope, which) and GetEntitySpeed(rope[which .. 'Entity']) >= MOVING
 end
 
 -- One we hold or hang off, one tied to a moving car this game moves, or one with an end within SimulateRange; never

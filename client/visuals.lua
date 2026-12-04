@@ -484,7 +484,7 @@ local function EndString(rope, which, me)
         local how
         if not Rope.BodyOf(rope, which) then
             how = 'anchor, not pulled'
-        elseif not NetworkGetEntityIsNetworked(entity) or NetworkGetEntityOwner(entity) == PlayerId() then
+        elseif Rope.Phys.weMove(entity) then
             how = 'moved here'
         else
             how = 'moved by another game'

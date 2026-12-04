@@ -137,7 +137,7 @@ Rope.ResolveEndPoint = ResolveEndAnchor
 
 -- Each end's field names, made once: Rope.EndKey[which].Type is 'originType' or 'tailType'.
 local END_FIELDS = { 'Type', 'HeldBy', 'Position', 'Entity', 'Offset', 'Anchor', 'ObjectActivated', 'NetId', 'Mass',
-    'StillPos', 'MovedAt', 'PullN', 'PullDir', 'HeldUntil', 'Tension', 'GripFor', 'XpCoupleType', 'XpGraceUntil' }
+    'StillPos', 'MovedAt', 'PullN', 'PullDir', 'HeldUntil', 'Tension', 'GripFor', 'LastCoupleType', 'CoupleGraceUntil' }
 local KEY = { origin = {}, tail = {} }
 for which, t in pairs(KEY) do
     for _, f in ipairs(END_FIELDS) do t[f] = which .. f end
@@ -180,6 +180,30 @@ local function weMove(entity)
         owned[entity] = ours
     end
     return ours
+end
+
+--- Does this game run what this end is tied to? A car or prop it moves (weMove), but never a map prop (every game has
+--- its own) or a recorded take's copy (the rope never moves it).
+local function movesHere(rope, which)
+    local K = KEY[which]
+    local t = rope[K.Type]
+    if t ~= 'vehicle' and t ~= 'object' then return false end
+    local entity = rope[K.Entity]
+    if not entity or not DoesEntityExist(entity) then return false end
+    if not NetworkGetEntityIsNetworked(entity) and (t == 'object' or Rope.CopyOf[entity]) then return false end
+    return weMove(entity)
+end
+
+--- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs)? Either end just tied holds both. A new
+--- tie (interaction.lua clears LastCoupleType) starts the wait again.
+local function graceOver(rope, which, now)
+    local K = KEY[which]
+    local endType = rope[K.Type]
+    if rope[K.LastCoupleType] ~= endType then
+        rope[K.LastCoupleType] = endType
+        rope[K.CoupleGraceUntil] = now + (tonumber(Config.Coupling and Config.Coupling.AttachGraceMs) or 400)
+    end
+    return now >= (rope.originCoupleGraceUntil or 0) and now >= (rope.tailCoupleGraceUntil or 0)
 end
 
 --- The game's clock, read once a frame (GetGameTimer is the same all through a frame).
@@ -422,21 +446,12 @@ local function ApplyAnchorCoupling(rope, which, dt)
         if which == 'origin' then rope.debugOriginForce = 0 else rope.debugTailForce = 0 end
     end
 
-    local endType = rope[which .. 'Type']
     local entity, mass, isVehicle = bodyOf(rope, which)
     if not entity then return noForce() end
     ---@cast mass -nil -- bodyOf answers a mass with every entity
 
-    -- Just tied: no pull until the rope settles (either end just tied holds both)
-    local stateKey, graceKey = which .. 'LastCoupleType', which .. 'CoupleGraceUntil'
-    if rope[stateKey] ~= endType then
-        rope[stateKey] = endType
-        rope[graceKey] = Rope.Now() + (cpl.AttachGraceMs or 400)
-    end
-    local nowMs = Rope.Now()
-    if nowMs < (rope.originCoupleGraceUntil or 0) or nowMs < (rope.tailCoupleGraceUntil or 0) then
-        return noForce()
-    end
+    -- Just tied: no pull until the rope settles
+    if not graceOver(rope, which, Rope.Now()) then return noForce() end
 
     -- A rope only carries a load between two held ends
     local nodes = rope.nodes
@@ -997,6 +1012,8 @@ Rope.Phys = {
     anchorThisFrame = anchorThisFrame,
     bodyOf = bodyOf,
     weMove = weMove,
+    movesHere = movesHere,
+    graceOver = graceOver,
     pullPoint = pullPoint,
     sharedSpan = sharedSpan,
     trackStill = trackStill,

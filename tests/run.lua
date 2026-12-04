@@ -170,6 +170,43 @@ local function towCar(engine, fps, overrides, seconds, between)
     return rope, a, b, nRel > 0 and rel / nRel or 0, longest, most
 end
 
+test('new_tie_waits_in_both_engines', function()
+    -- A rope re-tied (the tie clears LastCoupleType) pulls nothing for Coupling.AttachGraceMs, in Verlet and XPBD alike
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
+        local rope = towCar(engine, 60, nil, 3.0)
+        local tiedAt = H.world.ms
+        rope.originLastCoupleType, rope.tailLastCoupleType = nil, nil
+        H.run(0.2, 60)
+        check((rope.tailCoupleGraceUntil or 0) > tiedAt, engine .. ': the new tie starts the wait again')
+        check((rope.tailPullN or 0) == 0, ('%s: no pull on the towed car during the wait (%s N)'):format(engine,
+            fmt(rope.tailPullN or 0)))
+    end
+end)
+
+test('moves_here', function()
+    -- What counts as this game running a rope end: a car or prop it moves, a car only this game has; never a map prop
+    -- (every game has its own) or a recorded take's copy
+    H.reset()
+    H.config('xpbd')
+    local own = H.addVehicle({ pos = vec(0, 0, 0.7), netId = 1 })
+    local theirs = H.addVehicle({ pos = vec(5, 0, 0.7), netId = 2, owner = H.world.me + 1 })
+    local localCar = H.addVehicle({ pos = vec(10, 0, 0.7), networked = false })
+    local copy = H.addVehicle({ pos = vec(15, 0, 0.7), networked = false })
+    local mapProp = H.addProp({ pos = vec(20, 0, 0.25), networked = false })
+    Rope.CopyOf[copy] = own
+    local function endOn(kind, id)
+        local r = {}
+        H.setEnd(r, 'origin', kind == 'object' and { object = id } or { vehicle = id })
+        return Rope.Phys.movesHere(r, 'origin')
+    end
+    check(endOn('vehicle', own), 'a car this game owns')
+    check(not endOn('vehicle', theirs), 'not a car another game owns')
+    check(endOn('vehicle', localCar), 'a car only this game has')
+    check(not endOn('vehicle', copy), 'not a recorded take\'s copy')
+    check(not endOn('object', mapProp), 'not a map prop')
+    Rope.CopyOf[copy] = nil
+end)
+
 test('tow_car', function()
     for _, engine in ipairs({ 'verlet', 'xpbd' }) do
         local rope, a, b, rel, longest, most = towCar(engine)

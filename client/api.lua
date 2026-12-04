@@ -189,16 +189,12 @@ exports('GetHangState', function()
     }
 end)
 
---- Does this game run one of the rope's ends (a car or networked prop it owns, or this player's hand)?
+--- Does this game run one of the rope's ends (this player's hand, or a car or prop it moves)?
 local function runsAnEnd(rope)
     local me = Rope.MyServerId()
-    for _, which in ipairs({ 'origin', 'tail' }) do
-        local t = rope[which .. 'Type']
-        if t == 'held' and rope[which .. 'HeldBy'] == me then return true end
-        local ent = (t == 'vehicle' or t == 'object') and rope[which .. 'Entity']
-        if ent and DoesEntityExist(ent) and NetworkGetEntityIsNetworked(ent) and NetworkGetEntityOwner(ent) == PlayerId() then
-            return true
-        end
+    for _, which in ipairs(Rope.ENDS) do
+        if rope[which .. 'Type'] == 'held' and rope[which .. 'HeldBy'] == me then return true end
+        if Rope.Phys.movesHere(rope, which) then return true end
     end
     return false
 end

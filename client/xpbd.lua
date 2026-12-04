@@ -164,14 +164,7 @@ end
 
 --- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs)?
 local function settled(rope, which, now)
-    local K = Rope.EndKey[which]
-    local endType = rope[K.Type]
-    local stateKey, graceKey = K.XpCoupleType, K.XpGraceUntil
-    if rope[stateKey] ~= endType then
-        rope[stateKey] = endType
-        rope[graceKey] = now + num(Config.Coupling and Config.Coupling.AttachGraceMs, 400)
-    end
-    return now >= (rope.originXpGraceUntil or 0) and now >= (rope.tailXpGraceUntil or 0)
+    return Rope.Phys.graceOver(rope, which, now)
 end
 
 --- How one end takes part in this step: e.role = 'loose' | 'fixed' | 'hand' | 'body' (a car or prop this game moves and
