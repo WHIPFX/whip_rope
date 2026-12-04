@@ -459,7 +459,9 @@ local function HangPedOff(ped)
     for f, was in pairs(saved.flags) do SetPedConfigFlag(ped, f, was == true) end
     SetPedCanRagdoll(ped, saved.ragdoll ~= false)
     SetPedCanRagdollFromPlayerImpact(ped, true)
-    SetPedRagdollOnCollision(ped, true)
+    -- GTA's own: off. (Left on, a player who had hung from a rope fell over at every bump and kerb wherever the server
+    -- lets players ragdoll on collision, game_enablePlayerRagdollOnCollision; multiplayer GTA had hidden it, 5 Dec.)
+    SetPedRagdollOnCollision(ped, false)
     if own and IsPedRagdoll(ped) and not IsEntityDead(ped) then
         -- The body it was lets go as one: its hang's ragdoll was asked for a minute, now a moment, falling
         SetPedToRagdoll(ped, LET_GO_MS, LET_GO_MS, 0, false, false, false)
