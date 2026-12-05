@@ -68,7 +68,6 @@ local function settings()
     t.breakAt = math.max(1000.0, num(c.BreakAt, 120000.0))
     return t
 end
-X.Settings = settings
 
 --- The rope's pull (N) at `x` metres past its length `L`: RatedPull at Stretch of `L`, then StiffPull per metre more.
 local function pullAt(cfg, x, L)
@@ -76,7 +75,6 @@ local function pullAt(cfg, x, L)
     if x <= give then return cfg.ratedPull * x / give end
     return cfg.ratedPull + cfg.stiffPull * (x - give)
 end
-X.PullAt = pullAt
 
 --- EA (N) at `x` metres past `L`: the curve's secant, so a constraint with compliance length / EA pulls pullAt(x).
 local function stiffnessAt(cfg, x, L)
@@ -1167,7 +1165,6 @@ local function finishEnds(rope, s)
     -- What goes through it: its tension, or its pull and hard stop together (so a rope holding a tank can snap)
     local most = math.max(s.most or 0.0, (s.pull or 0.0) + (s.stop or 0.0))
     rope.debugTension = most
-    rope.debugStrain = s.strain
 
     -- Pulled past its strength: it snaps at the end this game is pulling with (Config.Xpbd.Breaking)
     if cfg.breaking and most > cfg.breakAt and not rope.snapSent then
@@ -1263,15 +1260,4 @@ function X.Snap(rope, which)
     Rope.ApplyEnd(rope, which, { type = 'free' })
     Rope.Util.Notify('The rope snapped', 'error')
     TriggerServerEvent('whip_rope:snap', rope.serverRopeId, which)
-end
-
---- For /ropedebug and the exports: the rope's state in plain numbers.
-function X.Reading(rope)
-    local s = rope.xp
-    return {
-        originN = rope.originTension or 0.0,
-        tailN = rope.tailTension or 0.0,
-        strain = s and s.strain or 0.0,
-        substeps = s and s.substeps or settings().substeps,
-    }
 end

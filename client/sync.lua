@@ -13,12 +13,7 @@ local KEEP_RANGE = 300.0
 -- IS A ROPE ANYWHERE NEAR THIS GAME?
 -- ============================================================================
 
-local function netEntityHere(netId)
-    netId = tonumber(netId)
-    if not netId or netId <= 0 or not NetworkDoesNetworkIdExist(netId) then return false end
-    local e = NetworkGetEntityFromNetworkId(netId)
-    return e ~= nil and e ~= 0 and DoesEntityExist(e)
-end
+local function netEntityHere(netId) return Rope.EntityOfNet(netId) ~= nil end
 
 local function nearHere(p)
     if type(p) ~= 'table' and type(p) ~= 'vector3' then return false end
@@ -217,7 +212,7 @@ CreateThread(function()
                             if p then out[#out + 1] = { i = hangData.nodeIndex, x = p.x, y = p.y, z = p.z } end
                         end
                     end
-                    for _, which in ipairs({ 'origin', 'tail' }) do
+                    for _, which in ipairs(Rope.ENDS) do
                         if rope[which .. 'Type'] == 'free' and #out < 8 then
                             local i = which == 'origin' and 1 or #nodes
                             local node = nodes[i]

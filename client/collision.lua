@@ -60,13 +60,10 @@ local function refreshPedCache()
     for i = #list, n + 1, -1 do list[i] = nil end
 end
 
---- [ped] = serverRopeId: a stand-in hanging off that rope, which it never pushes (its body is just under the hand).
-Rope.OnRope = Rope.OnRope or {}
-
 -- Is this ped hanging off this rope or holding one of its ends? (They move with it, so never push it.)
 local function onTheRope(ped, rope)
     if rope.serverRopeId and Rope.OnRope[ped] == rope.serverRopeId then return true end
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Rope.ENDS) do
         if rope[which .. 'Type'] == 'held' and Rope.PedOf(rope[which .. 'HeldBy']) == ped then return true end
     end
     local serverRopeId = rope.serverRopeId
@@ -252,6 +249,7 @@ local WALL_SAME_WAY = 0.98
 local GROUND_REUSE_STEPS = 8
 local GROUND_REUSE_MOVE = 0.05   -- metres it may have slid since
 local GROUND_MISS_DRIFT = 0.01   -- metres up or down a node that found no ground may drift and still find none
+local GROUND_PROBE = 0.2         -- m: the ground probe reaches this far above and below a node
 local SAG_PROBE = 0.1            -- m: a node not probed this far below both its neighbours, with no ground by them, probes
 
 -- The ground under a node: a probe, or the last one's answer while the node rests where it was. `ignore`: an entity
@@ -260,17 +258,17 @@ local function groundUnder(node, x, y, z, flags, ignore, r)
     local g = node.ground
     if g and g.steps > 0 and math.abs(x - g.x) < GROUND_REUSE_MOVE and math.abs(y - g.y) < GROUND_REUSE_MOVE then
         if g.hit then
-            if z < g.z + 0.2 and z > g.z - 0.2 then
+            if z < g.z + GROUND_PROBE and z > g.z - GROUND_PROBE then
                 g.steps = g.steps - 1
                 return true, g.z
             end
         elseif z < g.at + GROUND_MISS_DRIFT and z > g.at - GROUND_MISS_DRIFT then
-            -- Nothing within 20 cm of it there last time, and it has hardly moved since: nothing there now
+            -- Nothing within GROUND_PROBE of it there last time, and it has hardly moved since: nothing there now
             g.steps = g.steps - 1
             return false, g.z
         end
     end
-    local hit, hitPos = SyncProbe(x, y, z + 0.2, x, y, z - 0.2, flags, ignore or 0)
+    local hit, hitPos = SyncProbe(x, y, z + GROUND_PROBE, x, y, z - GROUND_PROBE, flags, ignore or 0)
     if not g then g = {}; node.ground = g end
     g.x, g.y, g.hit, g.at = x, y, hit, z
     g.z = hit and hitPos.z or z
@@ -517,7 +515,7 @@ function Rope.DisturbedNear(rope, box)
     return nil
 end
 
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
+local dot = Rope.Geo.dot
 
 local function nearACar(p, near)
     for i = 1, #near do

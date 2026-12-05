@@ -18,32 +18,11 @@ local LOADED_UNTIL = 0.05   -- and once carrying it, until they are as little be
 local FRICTION = 0.5     -- rope on rope: the slide taken away at most this times how hard they press together (apart)
 local apart         -- (below: touch's push, also a hooked crossing's)
 
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function cross(a, b) return vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
-local function clamp01(v) if v < 0.0 then return 0.0 elseif v > 1.0 then return 1.0 end return v end
+local Geo = Rope.Geo
+local dot, cross, clamp01, nearest = Geo.dot, Geo.cross, Geo.clamp01, Geo.nearest
 
 --- How much of a push a node takes: none pinned, else by how light it is.
 local function give(node) return node.pinned and 0.0 or (node.invMass or 2.0) end
-
---- The nearest points of links p1-q1 and p2-q2, as how far along each (0..1).
-local function nearest(p1, q1, p2, q2)
-    local d1, d2, rr = q1 - p1, q2 - p2, p1 - p2
-    local a, e, f = dot(d1, d1), dot(d2, d2), dot(d2, rr)
-    if a <= EPS and e <= EPS then return 0.0, 0.0 end
-    if a <= EPS then return 0.0, clamp01(f / e) end
-    local c = dot(d1, rr)
-    if e <= EPS then return clamp01(-c / a), 0.0 end
-    local b = dot(d1, d2)
-    local denom = a * e - b * b
-    local s = denom > EPS and clamp01((b * f - c * e) / denom) or 0.0
-    local t = (b * s + f) / e
-    if t < 0.0 then
-        return clamp01(-c / a), 0.0
-    elseif t > 1.0 then
-        return clamp01((b - c) / a), 1.0
-    end
-    return s, t
-end
 
 -- This pass's number. Nodes near another rope keep where they were (touchAt) and when (touchPass) for the next pass's
 -- side; not previousPosition, which the ground and walls rewrite to brake a node.
@@ -209,22 +188,7 @@ apart = function(na, ka, nb, kb, s, t, n, gap, keep, speed, rest, stick)
     return true, true, s, t
 end
 
-local function boxOf(nodes, pad)
-    local p = nodes[1].position
-    local x0, y0, z0, x1, y1, z1 = p.x, p.y, p.z, p.x, p.y, p.z
-    for i = 2, #nodes do
-        p = nodes[i].position
-        local x, y, z = p.x, p.y, p.z
-        if x < x0 then x0 = x elseif x > x1 then x1 = x end
-        if y < y0 then y0 = y elseif y > y1 then y1 = y end
-        if z < z0 then z0 = z elseif z > z1 then z1 = z end
-    end
-    return { x0 - pad, y0 - pad, z0 - pad, x1 + pad, y1 + pad, z1 + pad }
-end
-
-local function boxesMeet(a, b)
-    return a[1] <= b[4] and b[1] <= a[4] and a[2] <= b[5] and b[2] <= a[5] and a[3] <= b[6] and b[3] <= a[6]
-end
+local boxOf, boxesMeet = Geo.boxOf, Geo.boxesMeet
 
 -- m past the gap: ropes this near are looked at, their nodes' places kept from pass to pass for when they touch
 local NEAR = 0.3
@@ -253,9 +217,6 @@ local GAP, KEEP, RESTING, CARRY = 0.04, 1.0, 0.0, false
 local CROSSINGS, NCROSS, CROSSING_OF = {}, 0, {}
 local KEPT = {}     -- [rope a][rope b] = { side (from a to b), u (along a), v (along b) } at the last step's end
 local WINDOW = 2    -- links either side of where a crossing was that are looked at for where it is now
-
---- This step's crossings, for a tool or a test that looks at them (read only): CROSSINGS, and how many.
-function Rope.ContactCrossings() return CROSSINGS, NCROSS end
 
 --- Do ropes take each other's weight (Config.RopeContact.Carry, with contact on)?
 function Rope.Carrying()

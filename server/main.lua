@@ -5,7 +5,7 @@
     so a refusal sends back the rope as it really is (Ropes.correct) and the reason.
 ]]
 
-local WHICH = { 'origin', 'tail' }
+local WHICH = Ropes.ENDS
 
 -- Refused: their game puts the rope back as it is, and whip shows `why`
 local function refuse(source, ropeId, why)

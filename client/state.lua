@@ -79,9 +79,91 @@ Rope = {
     -- A rope's two ends, for loops over them (never changed)
     ENDS = { 'origin', 'tail' },
 
+    -- [ped] = serverRopeId: a stand-in hanging off that rope, which it never pushes (its body is just under the hand)
+    OnRope = {},
+
+    Geo = {},   -- vector helpers every file shares (below)
+
     -- The loop's frame number, for what is read once a frame
     Frame = 0,
 }
+
+-- ============================================================================
+-- Geometry
+-- ============================================================================
+
+local Geo = Rope.Geo
+local EPS = 1e-9
+
+function Geo.dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
+local dot = Geo.dot
+
+function Geo.cross(a, b) return vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x) end
+
+function Geo.clamp01(v) if v < 0.0 then return 0.0 elseif v > 1.0 then return 1.0 end return v end
+local clamp01 = Geo.clamp01
+
+--- The nearest points of segments p1-q1 and p2-q2, as how far along each (0..1).
+function Geo.nearest(p1, q1, p2, q2)
+    local d1, d2, rr = q1 - p1, q2 - p2, p1 - p2
+    local a, e, f = dot(d1, d1), dot(d2, d2), dot(d2, rr)
+    if a <= EPS and e <= EPS then return 0.0, 0.0 end
+    if a <= EPS then return 0.0, clamp01(f / e) end
+    local c = dot(d1, rr)
+    if e <= EPS then return clamp01(-c / a), 0.0 end
+    local b = dot(d1, d2)
+    local denom = a * e - b * b
+    local s = denom > EPS and clamp01((b * f - c * e) / denom) or 0.0
+    local t = (b * s + f) / e
+    if t < 0.0 then
+        return clamp01(-c / a), 0.0
+    elseif t > 1.0 then
+        return clamp01((b - c) / a), 1.0
+    end
+    return s, t
+end
+
+--- A rope's box, `pad` m all round: { x0, y0, z0, x1, y1, z1 }, into `out` when given.
+function Geo.boxOf(nodes, pad, out)
+    local p = nodes[1].position
+    local x0, y0, z0, x1, y1, z1 = p.x, p.y, p.z, p.x, p.y, p.z
+    for i = 2, #nodes do
+        p = nodes[i].position
+        local x, y, z = p.x, p.y, p.z
+        if x < x0 then x0 = x elseif x > x1 then x1 = x end
+        if y < y0 then y0 = y elseif y > y1 then y1 = y end
+        if z < z0 then z0 = z elseif z > z1 then z1 = z end
+    end
+    out = out or {}
+    out[1], out[2], out[3], out[4], out[5], out[6] = x0 - pad, y0 - pad, z0 - pad, x1 + pad, y1 + pad, z1 + pad
+    return out
+end
+
+function Geo.boxesMeet(a, b)
+    return a[1] <= b[4] and b[1] <= a[4] and a[2] <= b[5] and b[2] <= a[5] and a[3] <= b[6] and b[3] <= a[6]
+end
+
+-- ============================================================================
+-- Shared lookups
+-- ============================================================================
+
+--- An end's node: the first for 'origin', the last for 'tail'.
+function Rope.EndNode(rope, which)
+    return which == 'origin' and rope.nodes[1] or rope.nodes[#rope.nodes]
+end
+
+function Rope.OtherEnd(which)
+    return which == 'origin' and 'tail' or 'origin'
+end
+
+--- The entity of a network id on this game, or nil (none, not here, or gone).
+function Rope.EntityOfNet(netId)
+    netId = tonumber(netId)
+    if not netId or netId <= 0 or not NetworkDoesNetworkIdExist(netId) then return nil end
+    local e = NetworkGetEntityFromNetworkId(netId)
+    if not e or e == 0 or not DoesEntityExist(e) then return nil end
+    return e
+end
 
 local cachedServerId = nil
 function Rope.MyServerId()

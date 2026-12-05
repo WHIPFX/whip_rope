@@ -14,12 +14,7 @@ local GETTING_IN_M = 4.0   -- another player on foot this near a kept car may be
 local keeping = {}         -- [netId] = { askedAt }
 local running = false
 
-local function entityOf(netId)
-    if not NetworkDoesNetworkIdExist(netId) then return nil end
-    local e = NetworkGetEntityFromNetworkId(netId)
-    if not e or e == 0 or not DoesEntityExist(e) then return nil end
-    return e
-end
+local entityOf = Rope.EntityOfNet
 
 --- Whether GTA may hand it on; set at every look while ours, as the lock goes with the thing and no native reads it.
 local function setLock(netId, entity, on)

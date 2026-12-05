@@ -17,14 +17,6 @@ local function v3(t)
     return vector3(t.x + 0.0, t.y + 0.0, t.z + 0.0)
 end
 
-function Rope.EndNode(rope, which)
-    return which == 'origin' and rope.nodes[1] or rope.nodes[#rope.nodes]
-end
-
-function Rope.OtherEnd(which)
-    return which == 'origin' and 'tail' or 'origin'
-end
-
 -- How heavy things are (read on this game, never sent)
 
 local CLASS_MASS = {
@@ -100,10 +92,7 @@ function Rope.ResolveEndEntity(rope, which)
     local entity
     local netId = rope[which .. 'NetId']
     if netId then
-        if NetworkDoesNetworkIdExist(netId) then
-            local e = NetworkGetEntityFromNetworkId(netId)
-            if e and e ~= 0 and DoesEntityExist(e) then entity = e end
-        end
+        entity = Rope.EntityOfNet(netId)
         -- A take car shown here as a local copy: the rope goes on the copy
         local copy = entity and endType == 'vehicle' and Rope.Copies[entity]
         if copy and DoesEntityExist(copy) then entity = copy end
@@ -253,7 +242,7 @@ end
 --- May this player take this end now? (asked every frame: no waiting, no toasts)
 function Rope.CanTakeEnd(ropeId, which)
     local rope = Rope.System.ropes[ropeId]
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     if rope[which .. 'Type'] == 'held' then return false end
     if rope.opts and rope.opts.noTake then return false end
     if not Config.Rules.AnyoneCanHandle and rope.ownerServerId ~= Rope.MyServerId() then return false end
@@ -265,7 +254,7 @@ end
 
 function Rope.TakeEnd(ropeId, which)
     local rope = Rope.System.ropes[ropeId]
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     local why = busyReason()
     if why then Notify(why, 'error') return false end
     if rope[which .. 'Type'] == 'held' then Notify('Someone is holding that end', 'error') return false end
@@ -296,7 +285,7 @@ end
 
 function Rope.PutDownHeldEnd()
     local rope, _, which = Rope.MyHeld()
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     local pos = GroundUnderHand()
     Rope.ApplyEnd(rope, which, { type = 'fixed', pos = pos })
     TakeOtherIfLoose(rope, which)
@@ -306,7 +295,7 @@ end
 
 function Rope.LetGoHeldEnd()
     local rope, _, which = Rope.MyHeld()
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     Rope.ApplyEnd(rope, which, { type = 'free' })
     TriggerServerEvent('whip_rope:release', rope.serverRopeId, which)
     return true
@@ -315,7 +304,7 @@ end
 --- Can the held end be tied to this? (asked every frame) `world`: the map itself (a wall, the ground; no entity).
 function Rope.CanTieTo(entity, world)
     local rope = Rope.MyHeld()
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     if world then return Config.Rules.TieToMap ~= false end
     if not entity or entity == 0 or not DoesEntityExist(entity) then return false end
     -- Any car, networked or local
@@ -331,7 +320,7 @@ local MAP_TIE_OFF = 0.03   -- m: a map tie's end sits this far off the surface
 --- `normal`.
 function Rope.TieHeldEnd(entity, point, world, normal)
     local rope, _, which = Rope.MyHeld()
-    if not rope or not rope.serverRopeId or not Rope.CanTieTo(entity, world) or not point then return false end
+    if not rope or not Rope.CanTieTo(entity, world) or not point then return false end
     if world then
         local out = normal
         if not out or #out < 0.5 then
@@ -386,7 +375,7 @@ Rope.Coiling = false
 
 function Rope.CoilHeldRope()
     local rope = Rope.MyHeld()
-    if not rope or not rope.serverRopeId or Rope.Coiling then return false end
+    if not rope or Rope.Coiling then return false end
     if not Config.Rules.AnyoneCanHandle and rope.ownerServerId ~= Rope.MyServerId() then
         Notify("That rope isn't yours to coil up", 'error')
         return false
@@ -472,7 +461,7 @@ end
 function Rope.CanHang(ropeId)
     if not Config.PlayerHang.Enabled then return false end
     local rope = Rope.System.ropes[ropeId]
-    if not rope or not rope.serverRopeId then return false end
+    if not rope then return false end
     if busyReason() then return false end
     return Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId) ~= nil
 end
@@ -481,7 +470,7 @@ end
 function Rope.HangOnRope(ropeId, atNode)
     if not Config.PlayerHang.Enabled then return false, 'hanging is off' end
     local rope = Rope.System.ropes[ropeId]
-    if not rope or not rope.serverRopeId then return false, 'no such rope here' end
+    if not rope then return false, 'no such rope here' end
     if rope.opts and (rope.opts.locked or rope.opts.noHang) then return false, 'that rope may not be hung from' end
     local why = busyReason()
     if why then Notify(why, 'error') return false, why end
@@ -555,36 +544,11 @@ local SHOT_REACH  = 0.45    -- m: from a stand-in's body line that counts as a h
 local SHOT_REPEAT = 1000    -- ms: at most one report per player this often
 local shotTold = {}         -- [serverId] = when we last told the server
 
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function clamp01(v) return v < 0.0 and 0.0 or (v > 1.0 and 1.0 or v) end
-
 --- Where two segments, p1→q1 and p2→q2, come closest: the distance, and that point on the second.
 local function closest(p1, q1, p2, q2)
-    local d1, d2, r = q1 - p1, q2 - p2, p1 - p2
-    local a, e, f = dot(d1, d1), dot(d2, d2), dot(d2, r)
-    local s, t
-    if a < 1e-8 and e < 1e-8 then
-        s, t = 0.0, 0.0
-    elseif a < 1e-8 then
-        s, t = 0.0, clamp01(f / e)
-    else
-        local c = dot(d1, r)
-        if e < 1e-8 then
-            s, t = clamp01(-c / a), 0.0
-        else
-            local b = dot(d1, d2)
-            local denom = a * e - b * b
-            s = denom > 1e-8 and clamp01((b * f - c * e) / denom) or 0.0
-            t = (b * s + f) / e
-            if t < 0.0 then
-                s, t = clamp01(-c / a), 0.0
-            elseif t > 1.0 then
-                s, t = clamp01((b - c) / a), 1.0
-            end
-        end
-    end
-    local on2 = p2 + d2 * t
-    return #((p1 + d1 * s) - on2), on2
+    local s, t = Rope.Geo.nearest(p1, q1, p2, q2)
+    local on2 = p2 + (q2 - p2) * t
+    return #((p1 + (q1 - p1) * s) - on2), on2
 end
 
 --- The way the camera looks (a shot goes where the crosshair is), as a unit vector.
@@ -602,7 +566,7 @@ function Rope.CheckShotsAtHanging()
     local me, now = Rope.MyServerId(), GetGameTimer()
     local cam, dir = GetFinalRenderedCamCoord(), camForward()
     -- The look's line from level with us (a third-person camera sits behind us) out to SHOT_RANGE
-    local from = cam + dir * math.max(dot(GetEntityCoords(ped) - cam, dir), 0.0)
+    local from = cam + dir * math.max(Rope.Geo.dot(GetEntityCoords(ped) - cam, dir), 0.0)
     local to = cam + dir * SHOT_RANGE
     for serverId, clone in pairs(Rope.Clones) do
         local told = shotTold[serverId]
@@ -776,10 +740,6 @@ function Rope.DeleteRope(ropeKey)
     return true
 end
 
-function Rope.DeleteAllRopes()
-    for ropeKey in pairs(Rope.System.ropes) do Rope.DeleteRope(ropeKey) end
-end
-
 -- A tied prop that broke or went
 -- A lost map prop is reported by the rope's owner when near enough to see; a car only one game has, by that game
 -- once gone LOCAL_CAR_GRACE_MS. The server watches networked cars and props.
@@ -824,7 +784,7 @@ end
 --- Each rope end tied to this real car (or to its old copy), found again: on its copy now.
 local function retieTo(real)
     for _, rope in pairs(Rope.System.ropes) do
-        for _, which in ipairs({ 'origin', 'tail' }) do
+        for _, which in ipairs(Rope.ENDS) do
             if rope[which .. 'Type'] == 'vehicle' and rope[which .. 'NetId'] then
                 local e = rope[which .. 'Entity']
                 if e == real or (e and Rope.CopyOf[e] == real) then Rope.ResolveEndEntity(rope, which) end
@@ -855,7 +815,7 @@ local function watch()
     local playerPos = GetEntityCoords(PlayerPedId())
     for _, rope in pairs(Rope.System.ropes) do
         Rope.EnsureRopeProps(rope)
-        for _, which in ipairs({ 'origin', 'tail' }) do
+        for _, which in ipairs(Rope.ENDS) do
             local t = rope[which .. 'Type']
             if t == 'vehicle' or t == 'object' then
                 local entity = rope[which .. 'Entity']
@@ -864,7 +824,7 @@ local function watch()
                     if entity then
                         rope[which .. 'MissingSince'] = nil
                     elseif t == 'object' and not rope[which .. 'NetId']
-                        and rope.isLocallyOwned and rope.serverRopeId then
+                        and rope.isLocallyOwned then
                         local worldPos = rope[which .. 'WorldPos']
                         -- A verdict only from near enough for the prop to be streamed in
                         if worldPos and #(playerPos - worldPos) < 100.0 then

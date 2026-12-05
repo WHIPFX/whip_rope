@@ -70,7 +70,7 @@ local REST_MOVE_TAUT = 0.03
 local REST_ANCHOR = 0.01   -- m an end may move before a resting rope wakes
 local REST_NEAR = 0.5      -- m between a resting rope's box and a stepping rope's that wakes it
 local REST_LOOK_MS = 100   -- ms between looks at whether a stepping rope may rest
-local ENDS = { 'origin', 'tail' }
+local ENDS = Rope.ENDS
 
 local function hungFrom(rope)
     for _, h in pairs(Rope.HangingPlayers) do
@@ -97,7 +97,7 @@ local function mayRest(rope)
     local n = #nodes
     if n < 2 then return false, 'too short' end
     local pulling = (rope.originPullN or 0) > 0 or (rope.tailPullN or 0) > 0
-    local taut = #(nodes[n].position - nodes[1].position) > (n - 1) * Rope.LinkLength(rope)
+    local taut = #(nodes[n].position - nodes[1].position) > Rope.LengthOf(rope)
     if pulling or taut then
         -- A pull that moves nothing (XPBD) may rest once still, unless someone drives either end; an end that moves
         -- wakes it (stillResting)
@@ -115,23 +115,7 @@ local function mayRest(rope)
     return true, nil, false
 end
 
---- A rope's box, `pad` metres all round, into `out` ({ x0, y0, z0, x1, y1, z1 }).
-local function boxOf(nodes, pad, out)
-    local p = nodes[1].position
-    local x0, y0, z0, x1, y1, z1 = p.x, p.y, p.z, p.x, p.y, p.z
-    for i = 2, #nodes do
-        p = nodes[i].position
-        if p.x < x0 then x0 = p.x elseif p.x > x1 then x1 = p.x end
-        if p.y < y0 then y0 = p.y elseif p.y > y1 then y1 = p.y end
-        if p.z < z0 then z0 = p.z elseif p.z > z1 then z1 = p.z end
-    end
-    out[1], out[2], out[3], out[4], out[5], out[6] = x0 - pad, y0 - pad, z0 - pad, x1 + pad, y1 + pad, z1 + pad
-    return out
-end
-
-local function boxesMeet(a, b)
-    return a[1] <= b[4] and b[1] <= a[4] and a[2] <= b[5] and b[2] <= a[5] and a[3] <= b[6] and b[3] <= a[6]
-end
+local boxOf, boxesMeet = Rope.Geo.boxOf, Rope.Geo.boxesMeet
 
 --- The rope begins to rest: what its ends are tied to and where, and its box, kept to look at (stillResting).
 local function beginRest(rope)

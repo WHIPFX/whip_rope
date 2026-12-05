@@ -7,10 +7,7 @@
 
 Rope.Mesh = {}
 
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function cross(a, b)
-    return vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-end
+local dot, cross = Rope.Geo.dot, Rope.Geo.cross
 
 local WORLD_UP = vector3(0.0, 0.0, 1.0)
 local WORLD_X = vector3(1.0, 0.0, 0.0)
@@ -121,13 +118,12 @@ local function along(points, cum, s, k)
     if t < 0 then t = 0 elseif t > 1 then t = 1 end
     return points[k] + (points[k + 1] - points[k]) * t, k
 end
-Rope.Mesh.Along = along
 
 --- GTA's rope of `ropeType` for one of ours (textures already loaded).
 function Rope.Mesh.CreateGta(rope, ropeType)
     if not ropeTexturesLoaded then return false end
     local a = rope.nodes[1].position
-    local len = (#rope.nodes - 1) * Rope.LinkLength(rope)
+    local len = Rope.LengthOf(rope)
     local handle = AddRope(a.x, a.y, a.z, 0.0, 0.0, 0.0, len, ropeType or 4,
         ---@diagnostic disable-next-line: redundant-parameter -- the last (0) is the native's unkPtr, missing from the natives library
         len, 0.5, 0.0, false, false, false, 1.0, false, 0)

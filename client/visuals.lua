@@ -522,7 +522,7 @@ function Rope.DrawDebugOverlay()
 
     for ropeKey, rope in pairs(Rope.System.ropes) do
         DrawDebugText(0.01, y, ('Rope #%s (srv:%s) | O:%s T:%s | %s'):format(
-            tostring(ropeKey), tostring(rope.serverRopeId or 'pending'),
+            tostring(ropeKey), tostring(rope.serverRopeId),
             EndString(rope, 'origin', me), EndString(rope, 'tail', me),
             rope.simulated == false and 'asleep (far)' or (rope.resting and 'at rest' or 'simulated')))
         y = y + spacing

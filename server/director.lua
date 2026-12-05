@@ -426,7 +426,7 @@ end
 --- acts for.
 local function tierOf(goal, rope, by)
     if inRun(goal, tonumber(by)) then return tonumber(by) end
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         local e = rope[which]
         if e.type == 'held' and inRun(goal, tonumber(e.heldBy)) then return tonumber(e.heldBy) end
     end

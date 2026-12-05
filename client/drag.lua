@@ -13,17 +13,13 @@ local GRIP_LET_GO_S = 0.6    -- s at the grip before the rope leaves the hand (X
 local dragging = nil      -- the rope this player is being dragged by, while it lasts
 local dragAfter = {}      -- [serverRopeId] = no new ride on it before this game time (a resource that keeps the end)
 
-local function other(which) return which == 'origin' and 'tail' or 'origin' end
+local other = Rope.OtherEnd
 
---- Where each end of a rope is: its first node, its last.
-local function endPos(rope, which)
-    local n = rope.nodes
-    return which == 'origin' and n[1].position or n[#n].position
-end
+local function endPos(rope, which) return Rope.EndNode(rope, which).position end
 
 --- The rope's length along its nodes, and how far it stretches easily.
 local function lengths(rope)
-    local length = Rope.LinkLength(rope) * (#rope.nodes - 1)
+    local length = Rope.LengthOf(rope)
     return length, length * (1.0 + (Config.Coupling.ElasticStretch or 0.15))
 end
 
@@ -119,7 +115,7 @@ function Rope.CheckHeldEnds()
     local now = GetGameTimer()
     for _, rope in pairs(Rope.System.ropes) do
         if rope.serverRopeId and rope.simulated ~= false then
-            for _, which in ipairs({ 'origin', 'tail' }) do
+            for _, which in ipairs(Rope.ENDS) do
                 if rope[which .. 'Type'] == 'held' and rope[which .. 'HeldBy'] == me then
                     -- Pulled hard: classic by the stretch past its easy stretch, XPBD by the pull at the grip
                     local strained, tooHard

@@ -38,7 +38,7 @@ function Rope.HeldPropEnd(rope, heldBy)
         local now = GetGameTimer()
         if rope.heldPropLookAt and now < rope.heldPropLookAt then return nil end
         rope.heldPropLookAt = now + HELD_LOOK_MS
-        local hand = GetWorldPositionOfEntityBone(ped, GetPedBoneIndex(ped, 57005))
+        local hand = Rope.HandOf(ped)
         n = GetClosestObjectOfType(hand.x, hand.y, hand.z, 0.6, at.model, false, false, false)
         if not n or n == 0 or not IsEntityAttachedToEntity(n, ped) then return nil end
         rope.heldProp = n
@@ -87,7 +87,7 @@ exports('GetRopeState', function(id)
     if not rope then return false, 'no such rope here' end
     local nodes = rope.nodes
     local n = #nodes
-    local length = (n - 1) * Rope.LinkLength(rope)
+    local length = Rope.LengthOf(rope)
     local span = n > 1 and #(nodes[n].position - nodes[1].position) or 0.0
     -- Each node's speed since the calling resource last asked (over its last step the first time)
     local now = GetGameTimer()
@@ -218,7 +218,7 @@ CreateThread(function()
                 -- Pulled past its stretch, held that long
                 if w.stretch and runsAnEnd(rope) then
                     local nodes = rope.nodes
-                    local length = (#nodes - 1) * Rope.LinkLength(rope)
+                    local length = Rope.LengthOf(rope)
                     local stretch = #(nodes[1].position - nodes[#nodes].position) / length - 1.0
                     if stretch > w.stretch then
                         since[key] = since[key] or now
@@ -236,7 +236,7 @@ CreateThread(function()
                 if w.broken then
                     local toldAt = brokenTold[key] or {}
                     brokenTold[key] = toldAt
-                    for _, which in ipairs({ 'origin', 'tail' }) do
+                    for _, which in ipairs(Rope.ENDS) do
                         local ent = rope[which .. 'Type'] == 'object' and not rope[which .. 'NetId'] and rope[which .. 'Entity']
                         if ent and DoesEntityExist(ent) and HasObjectBeenBroken(ent) then
                             if not toldAt[which] or now - toldAt[which] > 3000 then

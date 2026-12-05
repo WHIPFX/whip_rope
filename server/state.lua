@@ -18,6 +18,7 @@ Ropes = {
     hanging = {},    -- [source] = { serverRopeId, nodeIndex }
     owed = {},       -- [charId] = ropes to hand back when they are next in (also in the resource's KVP)
     nextId = 1,
+    ENDS = { 'origin', 'tail' },   -- a rope's two ends, for loops over them (never changed)
 }
 
 function Ropes.debug(...)
@@ -133,7 +134,7 @@ function Ropes.near(source, rope, slack)
     if not me then return false end
     local reach = Ropes.length(rope) + (slack or 8.0)
     local any = false
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         local p = Ropes.endPos(rope[which])
         if p then
             any = true

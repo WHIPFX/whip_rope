@@ -92,7 +92,7 @@ end
 
 --- Where a rope is first laid out: its origin's point, else its tail's.
 local function startOf(rope)
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         local e = rope[which]
         local p = e.point or e.pos or e.worldPos
         if p then return { x = p.x, y = p.y, z = p.z } end
@@ -176,7 +176,7 @@ function Ropes.create(spec, resource)
     rope.originPosition = startOf(rope)
     if not rope.originPosition then return nil, 'neither end is anywhere yet' end
     -- A loose end lies where the rope is laid out (Ropes.loose: so it can be found)
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         if rope[which].type == 'free' and not rope[which].at then rope[which].at = rope.originPosition end
     end
     return Ropes.add(rope)
@@ -325,6 +325,6 @@ Whip.register(function()
     }, onStretched)
     exports.whip_core:SecureEvent('whip_rope:endBroken', {
         rateLimit = 500, burst = 2,
-        params = { { 'ropeId', 'id', 1, 2147483647 }, { 'which', 'enum', { 'origin', 'tail' } } },
+        params = { { 'ropeId', 'id', 1, 2147483647 }, { 'which', 'enum', Ropes.ENDS } },
     }, onEndBroken)
 end)

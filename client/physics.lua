@@ -17,21 +17,28 @@ function Rope.KeptOver(keep, r) return keep ^ r end
 local function linkOf(rope) return rope.linkLength end
 Rope.LinkLength = linkOf
 
+--- A rope's length: its links end to end.
+function Rope.LengthOf(rope) return (#rope.nodes - 1) * linkOf(rope) end
+
 -- Hands
 
 local HAND_BONE = 57005   -- SKEL_R_Hand
 
--- The bone index is looked up each time: a ped handle can be reused by a ped whose model numbers bones differently.
-function Rope.GetPlayerHandPosition()
-    local ped = PlayerPedId()
+--- A ped's right hand. The bone index is looked up each time: a ped handle can be reused by a ped whose model numbers
+--- bones differently.
+function Rope.HandOf(ped)
     return GetWorldPositionOfEntityBone(ped, GetPedBoneIndex(ped, HAND_BONE))
+end
+
+function Rope.GetPlayerHandPosition()
+    return Rope.HandOf(PlayerPedId())
 end
 
 --- Another player's right hand, or nil when they are not on this game (never our own hand instead).
 function Rope.GetPlayerHandPositionByServerId(serverId)
     local ped = Rope.PedOf(serverId)
     if not ped then return nil end
-    return GetWorldPositionOfEntityBone(ped, GetPedBoneIndex(ped, HAND_BONE))
+    return Rope.HandOf(ped)
 end
 
 -- Nodes
@@ -287,7 +294,7 @@ Rope.BodyOf = bodyOf
 -- Is an end an anchor? Against an anchor (a post, or a body that is still or held) the pull is capped by the
 -- puller's own mass, and the backstop's and pull-back's push goes to the end that can move.
 
-local ENDS = { 'origin', 'tail' }
+local ENDS = Rope.ENDS
 
 -- Where an end's tie point has been: it MOVED when it has gone 15 cm since last seen
 local function trackStill(rope, which, at)
@@ -331,7 +338,6 @@ local function heldByOthers(rope, which)
     if against < mine * 0.1 then rope[key] = nil end
     return now < (rope[key] or 0)
 end
-Rope.HeldByOthers = heldByOthers
 
 -- An aircraft and a vehicle another game moves: twisting from a late picture of the other makes a hanging car spin, so
 -- both are pushed nearer their middles (Config.Keep.AircraftTwist of the way out to the tie point).
@@ -774,7 +780,6 @@ local function ApplyEndPhysics(rope, withCoupling, dt)
         rope.debugTension = 0   -- each end below writes what it pulls with
         ApplyAnchorCoupling(rope, 'origin', dt or REF_DT)
         ApplyAnchorCoupling(rope, 'tail', dt or REF_DT)
-        rope.debugForcesApplied = (rope.debugOriginForce or 0) > 0 or (rope.debugTailForce or 0) > 0
     end
 
     if not originPos or not tailPos then return end
@@ -787,7 +792,6 @@ local function ApplyEndPhysics(rope, withCoupling, dt)
     rope.debugDistance = tension.endpointDistance
     rope.debugStraightness = tension.straightness
     rope.debugOverstretch = tension.overstretch
-    rope.debugNodeCount = #nodes
 end
 
 -- Someone hanging off it
@@ -966,8 +970,6 @@ function Rope.StepWorld(rope, deltaTime)
             rope.peakTension = rope.peakTension * Rope.KeptOver(0.98, r)
             rope.storedEnergy = rope.storedEnergy * Rope.KeptOver(0.99, r)
         end
-        rope.debugEnergyTension = currentTension
-        rope.debugTensionDelta = tensionDelta
     end
     WhipCost.stop('rope: step, solver', cost)
 
