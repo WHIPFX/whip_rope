@@ -5,7 +5,7 @@ lua54 'yes'
 name 'whip_rope'
 description 'A physics rope: carry it as an item, tie it to cars, props and the map where you aim, tow with it, hang off it. A whip satellite.'
 author 'Whippy'
-version '1.0.2'
+version '1.1.0'
 whip_updates 'WHIPFX/whip_rope'   -- whip_core checks this repository's releases for a newer version
 
 shared_script '@whip_core/lib/satellite.lua'
