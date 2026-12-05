@@ -1,28 +1,18 @@
 --[[
-    whip_rope — WHIP'S PROMPTS, THE F1 WHEEL AND THE HINT CAPSULE
-
-    * Near a rope: a prompt on each end that is not held (pick it up, or untie it) and one on the
-      rope itself, on the node nearest you (hang on). Put up within 15 m of a rope, taken down past 22.
-    * Holding an end: a prompt WHERE YOU LOOK on the car or prop you aim at, or on the map itself (a wall, the
-      ground: whip's aimBox), to tie the end exactly there; and on the F1 wheel, put it down, let it go, or coil
-      the rope up.
-    * The hint capsule says what you can do while you hold an end or hang off the rope.
-
-    All of it is whip_core's, so it is registered again whenever whip_core starts (Whip.register).
+    whip's prompts, F1 wheel entries and hint capsule for ropes. Near a rope: take or untie each loose end, or hang
+    on. Holding an end: tie it where you look, or put it down, let go or coil up from the wheel. All of it is
+    registered again whenever whip_core starts (Whip.register).
 ]]
 
 local GROUP = 'whip_rope'
-local NEAR, FAR = 15.0, 22.0     -- a rope's prompts go up within NEAR of you, and down past FAR
--- whip catches a moving prompt up only while you are within its sight (5 m, and 2 to spare) of where it
--- last knew it: one whose end moved REMOUNT_DRIFT from where it went up, with you further than
--- REMOUNT_AWAY from that spot, is put up again where its end is
+local NEAR, FAR = 15.0, 22.0     -- m: a rope's prompts go up within NEAR of you, and down past FAR
+-- m: a prompt whose end moved REMOUNT_DRIFT from where it went up, with you over REMOUNT_AWAY from that spot, is put
+-- up again (whip only follows a moving prompt near where it last knew it)
 local REMOUNT_DRIFT, REMOUNT_AWAY = 3.0, 6.0
 
-local COIL_TIMEOUT_MS = 10000     -- after the bar's own length, if the server never answered
+local COIL_TIMEOUT_MS = 10000     -- ms past the bar's length before giving up on the server
 
--- The hint capsule's words, for the device in the player's hands: the prompt's key is whip's
--- (AcceptHint: [E], or A's picture), letting go is jump (KeyHint: Space, or X on a pad), and on a pad
--- the wheel is on whichever button the player's layout has it (GetPadActionButton), named if none.
+-- The hint capsule's words, with the keys of the device in the player's hands
 local function holdText()
     local accept = Whip.core:AcceptHint()
     accept = type(accept) == 'string' and accept or '[E]'
@@ -135,7 +125,7 @@ local function maintainPrompts()
     end
     local me = GetEntityCoords(PlayerPedId())
     for ropeId, rope in pairs(Rope.System.ropes) do
-        if rope.serverRopeId and not (rope.opts and rope.opts.locked) then   -- a locked rope offers nothing: its resource's
+        if rope.serverRopeId and not (rope.opts and rope.opts.locked) then   -- a locked rope offers nothing
             local nodes = rope.nodes
             local o, t = nodes[1].position, nodes[#nodes].position
             local d = math.min(#(me - o), #(me - t), #(me - nodes[math.ceil(#nodes / 2)].position))
@@ -169,12 +159,10 @@ end
 -- ============================================================================
 -- WHILE HOLDING AN END: TIE IT WHERE YOU LOOK
 -- ============================================================================
--- On the car or prop you aim at, on its box, exactly where the look meets it; or, with Config.Rules.TieToMap, on
--- the map itself (a wall, a rock, the ground: whip's aimBox 'world'), where the look meets it. Only while an end is
--- in your hand: while it exists whip casts a ray every frame.
+-- On the car or prop you aim at, or the map with Config.Rules.TieToMap. Up only while you hold an end (whip casts a
+-- ray every frame while it exists).
 
---- What the tie prompt is on: cars and props, and the map while ropes may be tied to it (the kinds are the prompt's
---- own, so a change of the rule puts the prompt up again: below)
+--- What the tie prompt is on (a change of the rule puts the prompt up again: below)
 local function tieKinds()
     if Config.Rules.TieToMap ~= false then return { 'vehicle', 'object', 'world' } end
     return { 'vehicle', 'object' }
@@ -189,7 +177,7 @@ local TIE = {
         return 'Tie the rope here'
     end,
     icon = 'place',
-    reach = Config.Rules.Reach,   -- as it is when the prompt goes up; a change in /whip → Settings below
+    reach = Config.Rules.Reach,   -- kept up to date below
     require = { vehicle = 'out' },
     canInteract = function(ctx) return Rope.CanTieTo(ctx and ctx.entity, ctx and ctx.world) end,
     onSelect = function(ctx) Rope.TieHeldEnd(ctx.entity, ctx.coords, ctx.world, ctx.normal) end,
@@ -241,7 +229,7 @@ local WHEEL = {
 -- ============================================================================
 
 local function tick(withPrompts)
-    -- A held end pulled: dragged along behind a car going away, or out of your hands (client/drag.lua)
+    -- A held end pulled away drags you along or leaves your hands (client/drag.lua)
     Rope.CheckHeldEnds()
     local rope = Rope.MyHeld()
 
@@ -297,7 +285,7 @@ end)
 -- ============================================================================
 -- WHIP COMING
 -- ============================================================================
--- (Going needs nothing: whip_core stopping stops whip_rope first, its dependency, and both start fresh.)
+-- (Going needs nothing: whip_core stopping stops whip_rope first.)
 
 Whip.register(function()
     -- whip_core is ready: our prompts, our walk and our text from here on
@@ -309,13 +297,7 @@ Whip.register(function()
     end
 end)
 
--- Reach changed in /whip → Settings: apply it to the tie prompt at once
-Whip.onConfigChanged('Rules.Reach', function(value)
-    TIE.reach = tonumber(value) or TIE.reach
-    if tieUp then Whip.core:UpdateAction('tie', { reach = TIE.reach }) end
-end)
-
--- Tying to the map turned on or off in /whip → Settings: a tie prompt up now is put up again with it (or without)
+-- Tying to the map turned on or off: a tie prompt up now is put up again
 Whip.onConfigChanged('Rules.TieToMap', function()
     if tieUp then
         Whip.core:RemoveAction('tie')
@@ -324,8 +306,7 @@ Whip.onConfigChanged('Rules.TieToMap', function()
     end
 end)
 
--- Hanging turned off in /whip → Settings: whoever hangs lets go (a hang already on is never left
--- half-drawn by the setting)
+-- Hanging turned off: whoever hangs lets go
 Whip.onConfigChanged('PlayerHang.Enabled', function(value)
     if value == false and Rope.IsPlayerHanging() then Rope.DetachPlayerFromRope() end
 end)

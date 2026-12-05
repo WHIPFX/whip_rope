@@ -1,10 +1,9 @@
 --[[
     whip_rope — THE ROPE AS AN ITEM
 
-    Using the item puts a rope out with its first end in your hand; the server creates it directly.
-    Coiling it up gives the item to whoever coiled it (server/main.lua). Ropes still out when a player
-    leaves, or when whip_rope stops, are owed back to their owner (Config.Item.GiveBackOnLogout) and
-    paid at the next login. What is owed is kept in KVP, so it survives a restart.
+    Using the item puts a rope out with its first end in your hand. Coiling it up gives the item to whoever
+    coiled it (server/main.lua). Ropes still out when a player leaves, or when whip_rope stops, are owed back
+    to their owner and paid at the next login.
 ]]
 
 -- Why this player cannot put a rope out now, or nil
@@ -25,13 +24,9 @@ local function onUse(source, player)
     if why then return false, why end   -- kept, and said
 
     local at = Ropes.pedPos(source)
-    local id = Ropes.nextId
-    Ropes.nextId = id + 1
-    -- Its size as the settings say now, kept with it: every game builds it from these (client/interaction.lua),
-    -- however late it comes near, so a change to the length or node count later never resizes it
+    -- Its size is fixed now: every game builds it from these, so a later settings change never resizes it
     local nodes = math.max(2, math.floor(Config.Rope.SegmentCount))
-    local rope = {
-        id = id,
+    local id = Ropes.add({
         owner = source,
         ownerCharId = player and player.charId or nil,
         createdAt = os.time(),
@@ -40,10 +35,8 @@ local function onUse(source, player)
         tail = { type = 'free' },
         nodes = nodes,
         link = Config.Rope.Length / (nodes - 1),
-    }
-    Ropes.all[id] = rope
+    })
     Ropes.debug('rope', id, 'put out by', source)
-    TriggerClientEvent('whip_rope:spawned', -1, Ropes.payload(rope))
     return true   -- the item is used up: the rope is out
 end
 
@@ -92,9 +85,8 @@ CreateThread(function()
     end
 end)
 
---- A rope whip_rope takes in itself: gone everywhere, and back in its owner's pockets. It is owed first (so it is never
---- lost, whatever happens next), then paid at once while they are still the character who put it out, else at that
---- character's next login. Never waits. A resource's rope (a pump's hose) was never an item: not this.
+--- Take a rope in and give it back to its owner: owed first (never lost), paid now if they are still that character,
+--- else at its next login. Never waits. Not for a resource's rope.
 function Ropes.takeIn(ropeId)
     local rope = Ropes.all[ropeId]
     if not rope or rope.byResource then return false end
@@ -112,10 +104,8 @@ end
 -- ============================================================================
 -- A DIRECTOR TEST'S CARS: a rope tied to one comes back as the car goes
 -- ============================================================================
--- A builder's Test makes its cars again on every Reset, and takes them all away on Stop. A rope tied to one would be
--- left lying where the car stood, so it comes back to its owner's pockets instead, to try the scene again. Only a
--- Test's cars, and only a temporary car (one whip deletes as it lets it go). A car of a real run going (its end, a
--- garage, a despawn) leaves the rope where it was, as any car's does (server/main.lua).
+-- A Test remakes its cars on Reset and removes them on Stop, so a rope tied to one of its temporary cars goes back to
+-- its owner's pockets. Any other car going leaves the rope where it was (server/main.lua).
 
 local testCars = {}   -- [vehicleId] = true: cars a Test made (whip_core:run:thingMade)
 
@@ -131,7 +121,7 @@ AddEventHandler('whip_core:vehicle:released', function(e)
     local vehicleId = tonumber(e.vehicleId)
     if not vehicleId or not testCars[vehicleId] then return end
     testCars[vehicleId] = nil
-    if e.temp ~= true then return end   -- (a car it claimed is handed back to GTA, still there: the rope stays on it)
+    if e.temp ~= true then return end   -- (a claimed car stays in the world, and the rope on it)
     local ids = {}
     for id, rope in pairs(Ropes.all) do
         if not rope.byResource and (rope.origin.vehicleId == vehicleId or rope.tail.vehicleId == vehicleId) then
@@ -174,8 +164,7 @@ Whip.register(function()
     exports.whip_core:RegisterUseHandler(Config.Item.Name, onUse)
 end)
 
--- A new length on the settings page: the description says it (ropes already out keep theirs). A tick later, so it is
--- not registered from inside whip_core's own settings call.
+-- A new length: the item registered again for its description, a tick later (not inside whip_core's settings call)
 Whip.onConfigChanged('Rope.Length', function()
     SetTimeout(0, function()
         if Whip.isReady() then registerItem() end

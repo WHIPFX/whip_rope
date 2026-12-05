@@ -1,12 +1,11 @@
 --[[
     whip_rope — WHAT PLAYERS ASK, CHECKED
 
-    Every request from a player's game is a whip SecureEvent (typed, rate limited, refused for a dead
-    player unless it says otherwise). Their game has already done what it asks, so a refusal sends it
-    the rope as it really is (Ropes.correct) as well as the reason, which whip shows them.
+    Every request from a player's game is a whip SecureEvent. Their game has already done what it asks,
+    so a refusal sends back the rope as it really is (Ropes.correct) and the reason.
 ]]
 
-local WHICH = { 'origin', 'tail' }
+local WHICH = Ropes.ENDS
 
 -- Refused: their game puts the rope back as it is, and whip shows `why`
 local function refuse(source, ropeId, why)
@@ -14,8 +13,7 @@ local function refuse(source, ropeId, why)
     return false, why
 end
 
--- A locked rope (a resource's: server/api.lua, `locked`, as a pump's hose) is that resource's to move: nobody grabs,
--- ties, puts down or coils it
+-- May they grab, tie, put down or coil it? Never a locked rope: its resource moves it (server/api.lua)
 local function mayHandle(source, rope)
     if Ropes.locked(rope) then return false end
     return Config.Rules.AnyoneCanHandle or rope.owner == source
@@ -27,7 +25,17 @@ local function holds(source, rope, which)
     return e.type == 'held' and e.heldBy == source
 end
 
+--- The rope whose `which` end `source` holds, or nil and why (nil: no reason to show).
+local function heldRope(source, ropeId, which)
+    local rope = Ropes.all[ropeId]
+    if not rope then return nil, 'That rope is gone' end
+    if not holds(source, rope, which) then return nil end
+    return rope
+end
+
 local function tieReach() return (Config.Rules.Reach or 3.0) + 7.0 end   -- the client's reach, plus ping
+local TIE_SIZE = 4.0     -- m: added to the reach for a car's or prop's size
+local POINT_REACH = 15.0 -- m: the most a tie point may be from the middle of what it is on
 
 -- ============================================================================
 -- THE ENDS
@@ -42,15 +50,13 @@ local function onTake(source, _, ropeId, which)
     if rope.opts and rope.opts.noTake then return refuse(source, ropeId, "That rope can't be picked up") end
     if Ropes.heldBy(source) then return refuse(source, ropeId, 'Your hands are full') end
     if Ropes.hanging[source] then return refuse(source, ropeId, 'Let go of the rope first') end
-    -- An end on a car only one game has: only that player has the car, and the server can't see where it went,
-    -- so they are believed
+    -- A car only one game has: the server can't see it, so only that player may take it, and is believed
     local e = rope[which]
     local localCar = e.type == 'vehicle' and (e.netId or 0) == 0
     if localCar and e.localTo ~= source then
         return refuse(source, ropeId, 'Only the player who tied it can untie that')
     end
-    -- From the end itself (a tied end: its tie point), with room for ping. A loose end may have been dragged off from
-    -- where it was let go: from the rope's ends (Ropes.near).
+    -- Within reach of the end (a tied end's tie point), plus ping; a loose end may have moved, so near the rope instead
     local at = not localCar and e.type ~= 'free' and Ropes.endPos(e) or nil
     local me = Ropes.pedPos(source)
     if not me then return refuse(source, ropeId) end
@@ -65,9 +71,8 @@ end
 
 -- Put the held end down at a spot on the ground
 local function onPlace(source, _, ropeId, which, x, y, z)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me or #(me - vector3(x, y, z)) > 10.0 then return refuse(source, ropeId, 'Too far away') end
 
@@ -76,12 +81,10 @@ local function onPlace(source, _, ropeId, which, x, y, z)
     Ropes.sendEnds(rope, true, true, source)
 end
 
--- Tie the held end to the map itself, at a spot on a wall, a rock or the ground the player looks at (whip's aimBox
--- 'world'): it stays there, like a post. Config.Rules.TieToMap; within the tying reach of the spot itself.
+-- Tie the held end to the map (a wall, a rock, the ground) at the spot the player aims at
 local function onTieMap(source, _, ropeId, which, x, y, z)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     if Config.Rules.TieToMap == false then return refuse(source, ropeId, "Ropes can't be tied to the map here") end
     local me = Ropes.pedPos(source)
     if not me or #(me - vector3(x, y, z)) > tieReach() then return refuse(source, ropeId, 'Too far away') end
@@ -93,31 +96,27 @@ end
 
 -- Let the held end go: it hangs loose where it is
 local function onRelease(source, _, ropeId, which)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     rope[which] = Ropes.loose(rope[which])   -- where their hand was
     Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
 end
 
 -- Tie the held end to a car, at a point on it
 local function onTieVehicle(source, _, ropeId, which, netId, ox, oy, oz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
-    local vehicle = NetworkGetEntityFromNetworkId(netId)
-    if not vehicle or vehicle == 0 or not DoesEntityExist(vehicle) or GetEntityType(vehicle) ~= 2 then
-        return refuse(source, ropeId, "That car isn't there")
-    end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
+    local vehicle = Ropes.entityOf(netId, 2)
+    if not vehicle then return refuse(source, ropeId, "That car isn't there") end
     local me = Ropes.pedPos(source)
-    if not me or #(me - GetEntityCoords(vehicle)) > tieReach() + 4.0 then
+    if not me or #(me - GetEntityCoords(vehicle)) > tieReach() + TIE_SIZE then
         return refuse(source, ropeId, 'Too far away')
     end
     if Config.Rules.NeedKeysToTie and not exports.whip_core:HasVehicleKey(source, { netId = netId }) then
         return refuse(source, ropeId, 'You need the keys to this car')
     end
 
-    -- Which whip car it is, when it is one: a Director Test's car gives the rope back as it goes (server/item.lua)
+    -- whip's id for the car, if any: a Director Test's car gives the rope back as it goes (server/item.lua)
     local car = Whip.core:GetVehicle({ netId = netId })
     rope[which] = { type = 'vehicle', netId = netId, offset = { x = ox, y = oy, z = oz },
                     vehicleId = type(car) == 'table' and tonumber(car.vehicleId) or nil }
@@ -125,18 +124,16 @@ local function onTieVehicle(source, _, ropeId, which, netId, ox, oy, oz)
     Ropes.sendEnds(rope, true, true, source)
 end
 
--- Tie the held end to a car only this player's game has (a whip_scenes scene's: it is not networked). The
--- server can't see it: kept within reach of the player, its tie point on it. Their game finds it again by model
--- where it stood; no other game has it. No keys: whip keeps none for a car it doesn't know.
+-- Tie the held end to a car only this player's game has (a whip_scenes car, not networked). The server can't see
+-- it, so it only checks reach; no keys check (whip keeps none for it).
 local function onTieLocalVehicle(source, _, ropeId, which, model, wx, wy, wz, ox, oy, oz, px, py, pz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me then return refuse(source, ropeId) end
     local worldPos, point = vector3(wx, wy, wz), vector3(px, py, pz)
-    if #(me - worldPos) > tieReach() + 4.0 then return refuse(source, ropeId, 'Too far away') end
-    if #(point - worldPos) > 15.0 then return refuse(source, ropeId) end
+    if #(me - worldPos) > tieReach() + TIE_SIZE then return refuse(source, ropeId, 'Too far away') end
+    if #(point - worldPos) > POINT_REACH then return refuse(source, ropeId) end
 
     rope[which] = {
         type = 'vehicle', netId = 0, model = model, localTo = source,
@@ -148,26 +145,23 @@ end
 
 -- Tie the held end to a prop: a networked one (netId) or one of the map's (its model, where it stands)
 local function onTieObject(source, _, ropeId, which, netId, model, wx, wy, wz, ox, oy, oz, px, py, pz)
-    local rope = Ropes.all[ropeId]
-    if not rope then return refuse(source, ropeId, 'That rope is gone') end
-    if not holds(source, rope, which) then return refuse(source, ropeId) end
+    local rope, why = heldRope(source, ropeId, which)
+    if not rope then return refuse(source, ropeId, why) end
     local me = Ropes.pedPos(source)
     if not me then return refuse(source, ropeId) end
 
     local worldPos = vector3(wx, wy, wz)
     if netId > 0 then
         -- Networked: the server knows where it is and what it is
-        local object = NetworkGetEntityFromNetworkId(netId)
-        if not object or object == 0 or not DoesEntityExist(object) or GetEntityType(object) ~= 3 then
-            return refuse(source, ropeId, "That isn't there")
-        end
+        local object = Ropes.entityOf(netId, 3)
+        if not object then return refuse(source, ropeId, "That isn't there") end
         worldPos = GetEntityCoords(object)
         model = GetEntityModel(object)
     end
     -- A map prop the server cannot see: kept within reach of the player, its tie point on it
-    if #(me - worldPos) > tieReach() + 4.0 then return refuse(source, ropeId, 'Too far away') end
+    if #(me - worldPos) > tieReach() + TIE_SIZE then return refuse(source, ropeId, 'Too far away') end
     local point = vector3(px, py, pz)
-    if #(point - worldPos) > 15.0 then return refuse(source, ropeId) end
+    if #(point - worldPos) > POINT_REACH then return refuse(source, ropeId) end
 
     rope[which] = {
         type = 'object', netId = netId, model = model,
@@ -177,8 +171,7 @@ local function onTieObject(source, _, ropeId, which, netId, model, wx, wy, wz, o
     Ropes.sendEnds(rope, true, true, source)
 end
 
--- The rope's owner saw the map prop an end was tied to break or go, or the player whose game alone had a car an
--- end was tied to saw it go (a scene removed): their game let it go already
+-- A map prop (seen by the rope's owner) or a local car (seen by its player) an end was tied to is gone: loose there
 local function onLost(source, _, ropeId, which)
     local rope = Ropes.all[ropeId]
     if not rope then return refuse(source, ropeId) end
@@ -187,6 +180,31 @@ local function onLost(source, _, ropeId, which)
     local localCar = e.type == 'vehicle' and (e.netId or 0) == 0 and e.localTo == source
     if not mapProp and not localCar then return refuse(source, ropeId) end
     rope[which] = Ropes.loose(e)   -- where it was tied
+    Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
+end
+
+-- A rope snapped (XPBD with Xpbd.Breaking): the end on a car or prop comes loose. Only a game near the rope that moves
+-- one of the things it is tied to may say so.
+local function movedBy(source, e)
+    if e.type ~= 'vehicle' and e.type ~= 'object' then return false end
+    local netId = tonumber(e.netId) or 0
+    if netId <= 0 then return e.localTo == source end   -- a car only that game has
+    local entity = Ropes.entityOf(netId)
+    return entity ~= nil and NetworkGetEntityOwner(entity) == source
+end
+
+local function onSnap(source, _, ropeId, which)
+    if Config.Physics.Solver ~= 'xpbd' or not (Config.Xpbd and Config.Xpbd.Breaking) then
+        return refuse(source, ropeId)
+    end
+    local rope = Ropes.all[ropeId]
+    if not rope then return refuse(source, ropeId) end
+    if Ropes.locked(rope) then return refuse(source, ropeId) end
+    local e = rope[which]
+    if e.type ~= 'vehicle' and e.type ~= 'object' then return refuse(source, ropeId) end
+    if not Ropes.near(source, rope) then return refuse(source, ropeId) end
+    if not movedBy(source, rope.origin) and not movedBy(source, rope.tail) then return refuse(source, ropeId) end
+    rope[which] = Ropes.loose(e)
     Ropes.sendEnds(rope, which == 'origin', which == 'tail', source)
 end
 
@@ -211,7 +229,7 @@ local function onHang(source, _, ropeId, nodeIndex)
     local ped = GetPlayerPed(source)
     if ped ~= 0 and GetVehiclePedIsIn(ped, false) ~= 0 then return refuseHang(source, 'Get out of the vehicle first') end
 
-    -- (One hang at a time: a hang somewhere else before ends first, so whoever waits on it hears that)
+    -- One hang at a time: an earlier one ends first, so its listeners hear it
     if Ropes.hanging[source] then Ropes.unhang(source, true) end
     Ropes.hanging[source] = { serverRopeId = ropeId, nodeIndex = nodeIndex }
     TriggerClientEvent('whip_rope:hung', -1, source, ropeId, nodeIndex)
@@ -222,9 +240,8 @@ local function onUnhang(source)
     Ropes.unhang(source, true)
 end
 
--- The shooter's game saw its shot go through a hanging player's stand-in (client/interaction.lua).
--- Believed only if the target really hangs and the shooter is someone else, armed and within range;
--- then the target falls off on every game. A claim that fails is dropped silently.
+-- A shooter's game says it shot a hanging player: believed if the target hangs and the shooter is someone else,
+-- armed and in range; then the target falls off
 local SHOT_RANGE = 300.0 + 20.0   -- the client's, plus ping
 
 local function onShot(source, _, target)
@@ -253,7 +270,7 @@ local function onCoil(source, player, ropeId)
     if not rope then coilEnded(source) return false, 'That rope is gone' end
     local held = Ropes.heldBy(source, true)
     if held ~= rope then coilEnded(source) return false, 'Hold one of its ends first' end
-    -- A resource's rope is never an item, locked or not: nobody spent one on it
+    -- A resource's rope is never an item
     if rope.byResource or not mayHandle(source, rope) then coilEnded(source) return false, "That rope isn't yours to coil up" end
     if rope.coiling then coilEnded(source) return false, 'Someone is already coiling it up' end
 
@@ -272,7 +289,7 @@ local function onCoil(source, player, ropeId)
     -- The bar ran: is it still there, still in their hands?
     if Ropes.all[ropeId] ~= rope or Ropes.heldBy(source, true) ~= rope then return false end
     Ropes.remove(ropeId)
-    -- Pockets that would not take it (whip saying no): owed instead, never lost
+    -- Not given: owed instead, never lost
     if not Ropes.giveItem(source, 1, 'rope coiled up') then
         Ropes.owe(player and player.charId, 1)
     end
@@ -305,13 +322,10 @@ local function playersNear(rope)
     return out
 end
 
--- How far a rope's node can be from one of its ends (m): its length stretched to the backstop and past it, and room for
--- ping. A node said to be further is not believed: every other game moves its own node there, and a player hanging
--- from that node with it.
+-- How far a node can be from an end (m): twice its length, plus ping. A node said to be further is not believed.
 local function driftReach(rope) return Ropes.length(rope) * 2.0 + 5.0 end
 
---- The nodes of `nodes` (the owner's word) that can be where it says: a node of this rope, within driftReach of an end
---- the server knows (held, put down, tied, or let go), or of the owner when it knows none.
+--- The owner's `nodes` that can be where they say: within driftReach of an end the server knows, or of the owner.
 local function believable(rope, nodes)
     local points = {}
     for _, which in ipairs(WHICH) do
@@ -332,8 +346,8 @@ local function believable(rope, nodes)
     return out
 end
 
--- One batch a tick from a rope's owner: { { r = ropeId, n = { { i, x, y, z }, ... } }, ... }. Each rope
--- once (its game sends it once): a batch naming one rope twenty times is not twenty sends to everyone near.
+-- A rope owner's batch, { { r = ropeId, n = { { i, x, y, z }, ... } }, ... }, passed on to the players near each
+-- rope; a rope named twice counts once
 local function onDrift(source, _, batch)
     local seen = {}
     for _, entry in ipairs(batch) do
@@ -350,12 +364,11 @@ local function onDrift(source, _, batch)
     end
 end
 
--- A game asks for every rope: as it starts, as a character loads, or when one came near it.
--- `restarted`: its game has just started over (whip_rope restarted there), so any hang it had is gone.
+-- A game asks for every rope. `restarted`: whip_rope restarted there, so its hang and kept list are gone.
 local function onReady(source, _, restarted)
     if restarted then
         Ropes.unhang(source)
-        Keepers.resend(source)   -- what it kept went with its old start
+        Keepers.resend(source)
     end
     for _, rope in pairs(Ropes.all) do
         TriggerClientEvent('whip_rope:spawned', source, Ropes.payload(rope))
@@ -379,7 +392,7 @@ Whip.register(function()
     local function correctOnReject(src, _, raw)
         Ropes.correct(src, tonumber(type(raw) == 'table' and raw[1]))
     end
-    -- Picking up and putting down come in quick runs; a refusal is corrected, never stuck
+    -- Ends change in quick runs; a refusal is corrected
     local endSchema = function(params)
         return { rateLimit = 150, burst = 6, onReject = correctOnReject, params = params }
     end
@@ -398,6 +411,8 @@ Whip.register(function()
         coord('px'), coord('py'), coord('pz') }), onTieObject)
     -- An explosion can take several tied props at once
     SE('lost', { rateLimit = 250, burst = 10, onReject = correctOnReject, params = { ID, END } }, onLost)
+    -- A rope pulled past its strength (XPBD, Xpbd.Breaking): rare, one end at a time
+    SE('snap', { rateLimit = 500, burst = 2, onReject = correctOnReject, params = { ID, END } }, onSnap)
 
     SE('hang', {
         rateLimit = 500, burst = 3,
@@ -450,9 +465,9 @@ CreateThread(function()
             for _, which in ipairs(WHICH) do
                 local e = rope[which]
                 if (e.type == 'vehicle' or e.type == 'object') and (e.netId or 0) > 0 then
-                    local entity = NetworkGetEntityFromNetworkId(e.netId)
+                    local entity = Ropes.entityOf(e.netId)
                     local seen = rope.seen and rope.seen[which]
-                    if not entity or entity == 0 or not DoesEntityExist(entity) then
+                    if not entity then
                         rope[which] = Ropes.loose(e, seen and seen.netId == e.netId and seen.at or nil)
                         changed[which] = true
                     else
@@ -495,7 +510,7 @@ AddEventHandler('whip_core:player:died', function(e)
     Ropes.letGo(source)
 end)
 
--- Leaving (logout or disconnect: both fire this, and playerDropped too — playerGone is safe twice)
+-- Leaving: a disconnect fires both of these (playerGone is safe twice)
 AddEventHandler('whip_core:player:logout', function(e)
     local source = type(e) == 'table' and e.source
     if source then Ropes.playerGone(source) end
@@ -504,11 +519,9 @@ AddEventHandler('playerDropped', function()
     local src = source
     Ropes.playerGone(src)
 end)
--- (whip_core stopping needs nothing here: it stops whip_rope first, its dependency, and this resource's own stop
--- handler owes back what was out.)
 
 -- ============================================================================
--- ADMIN COMMANDS: the console, and whip.devtools with developer mode on (whip_core decides: Whip.command's dev gate)
+-- ADMIN COMMANDS (the console, or whip.devtools in developer mode)
 -- ============================================================================
 
 Whip.command('ropes', { dev = true, whileDead = true }, function()
@@ -520,9 +533,12 @@ Whip.command('ropes', { dev = true, whileDead = true }, function()
             if e.type == 'vehicle' or e.type == 'object' then return ('%s (net %s)'):format(e.type, tostring(e.netId)) end
             return e.type
         end
+        -- (a resource's rope has owner 0; GetPlayerName throws outside 1-65535)
+        local owner = tonumber(rope.owner) or 0
+        local name = rope.byResource and ('resource ' .. tostring(rope.byResource))
+            or (owner >= 1 and owner <= 65535 and GetPlayerName(owner)) or '?'
         print(('  #%d  owner %s (%s)  origin: %s  tail: %s  %ds old'):format(id,
-            GetPlayerName(rope.owner) or '?', tostring(rope.owner), say(rope.origin), say(rope.tail),
-            os.time() - rope.createdAt))
+            name, tostring(rope.owner), say(rope.origin), say(rope.tail), os.time() - rope.createdAt))
         n = n + 1
     end
     print(('%d rope(s); %d player(s) hanging'):format(n, (function()
@@ -532,8 +548,8 @@ Whip.command('ropes', { dev = true, whileDead = true }, function()
     end)()))
 end)
 
--- Every rope taken in; each owner gets theirs back (now, or at their next login). A resource's rope (a pump's hose)
--- was never an item: it goes, and its resource is told (whip_rope:ropeRemoved)
+-- Every rope taken in, each given back to its owner (now or at next login); a resource's rope goes and its resource is
+-- told (whip_rope:ropeRemoved)
 Whip.command('clearropes', { dev = true, whileDead = true }, function()
     local ids = {}
     for id in pairs(Ropes.all) do ids[#ids + 1] = id end

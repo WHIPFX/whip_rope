@@ -17,6 +17,11 @@ props and the map, tow with it and hang off it. Other resources make ropes of th
 - **In the Director.** Cards to make, move and remove ropes, and goals for tying a rope, hanging on one or pulling one
   too far.
 - **Nothing lost.** A player who leaves with ropes out gets them back as items.
+- **Three rope engines.** Classic (whip_rope 1.0.2's rope, exactly), Verlet (the same kind of rope, with its tuning
+  in the settings), or XPBD (experimental, the default): the rope solved with real masses, so its weight, stretch,
+  snap-back and tension are real forces. Pick one in the settings; ropes switch over where they are.
+- **Rope looks.** Rope pieces, or a rope drawn with no entities at all: GTA's own rope renderer in whip's look, or
+  textured triangles. Pick one in the settings; `/ropebench` compares what each costs.
 
 ## Requirements
 
@@ -46,9 +51,42 @@ While you hold an end, you can walk or jog but not sprint.
 
 ## Configuration
 
-- **`/whip` → Settings → Rope:** who may handle a rope, whether tying to a car needs its keys, tying to the map,
-  reach, the rope's length and node count, ropes per player, what a rope bumps into, hanging and holding.
-- **`config.lua`:** how the rope pulls, moves and looks. Each setting is explained there.
+- **`/whip` → Settings → Rope:** the rope's length and node count, ropes per player, the rope engine and look, who
+  may handle a rope, whether tying to a car needs its keys, tying to the map, hanging, and what a rope bumps into.
+- **`config.lua`:** everything else: how the rope pulls, moves and looks, reach, holding and being dragged. Each
+  setting is explained there.
+
+### The rope engine
+
+**Rope engine** (`Config.Physics.Solver`) picks how ropes are worked out:
+
+- **Classic**: whip_rope 1.0.2's rope, exactly (`client/classic/`, loaded by `client/classic.lua`). The nodes are
+  pulled to length by repeated passes, and how hard the rope pulls a car is a separate tuned model (`Config.Coupling`:
+  a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has it at load.
+- **Verlet**: the same kind of rope, with its own ground and wall collision and ropes against ropes, and its passes,
+  air and pull tuned in `config.lua`.
+- **XPBD (Experimental)**, the default: the rope is solved with real masses (`Config.Xpbd`), and the cars and props it
+  is tied to are pulled with a force from its stretch. Its tension, its hard stop, the snap when it is let go and a
+  hanging player's weight all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope
+  leaves the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the
+  stiffer rope.
+
+Every player uses the server's choice, and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
+
+### The rope look
+
+**Rope look** (`Config.Visuals.Style`) picks how a rope is drawn:
+
+- **Rope pieces** (the default): a prop for every gap between the rope's points, moved every frame.
+- **GTA rope in whip's look**: GTA's own rope renderer, with a rope type of whip's registered with FiveM's
+  `REGISTER_ROPE_DATA` (whip's textures, radius and sides). One rope object per rope and no entities, lit and shadowed
+  by the game.
+- **GTA rope in a game look**: the same, in one of the game's own rope types.
+- **Drawn triangles**: the rope drawn every frame from textured triangles, with no entity and no GTA rope at all; its
+  light is baked in, so it casts no shadow.
+
+A look that will not load on a player's game falls back to the next. A resource's rope with pieces of its own (a pump's
+hose) keeps them. Each look's own settings are in `config.lua`; `docs/looks.md` explains each.
 
 See **Rope System** in WHIP's docs (`whip_core/docs.html`).
 
@@ -58,19 +96,29 @@ These need developer mode on (`/w`).
 
 | Command | Does |
 | --- | --- |
-| `/ropedebug` | Shows each rope's ends, stretch and pull, for you only |
+| `/ropedebug` | Shows each rope's ends, stretch and pull (with XPBD: its tension at each end), for you only |
 | `/ropestatus` | Prints the ropes your game has in the F8 console |
 | `/ropes` | Lists every rope out, in the server console |
 | `/clearropes` | Takes every rope in. Each owner gets theirs back as an item. |
+| `/ropebench [ropes] [seconds]` | Draws test ropes in every rope look in turn and prints what each costs in F8, for you only |
 
 `/ropes` and `/clearropes` also run from the server console.
 
 ## For developers
 
 Other resources make and control ropes through `exports.whip_rope`: `CreateRope`, `SetRopeEnd`, `SetRopeRules`,
-`RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` on the client. Events such as
-`whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)** and **Learning from rope** in
-WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
+`RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` and `GetRopeTension` (each end's pull in newtons)
+on the client. Events such as `whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)**
+and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
+
+### Tests
+
+`lua54 tests/run.lua [name ...]` runs the rope's real client files headlessly against a small stand-in world
+(`tests/harness.lua`), with both engines: weights and tensions, towing, a hand's grip, snap-back, frame rates,
+switching engine mid-rope, snapping, a hose's hard length, the ground, ropes resting on each other, the looks and the
+settings page. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that
+the classic engine moves every node exactly as that copy does. `lua54 tests/syntax.lua <files>` parses files as CfxLua
+does; `lua54 tests/sweep.lua [filter]` runs some 25 scenarios in both engines and flags what looks wrong.
 
 ## License
 

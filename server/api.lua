@@ -1,76 +1,42 @@
 --[[
     whip_rope — ROPES FOR EVERY RESOURCE
 
-    Any resource can tie a rope between two things — a hand, a car, a prop (a map prop where it stands, or a
-    networked one), a fixed point — and move its ends as it likes. Built and simulated as every rope is; the
-    resource decides how it behaves:
+    Exports for other resources: a rope between a hand, a car, a prop or a fixed point, its ends moved as they like.
 
-      CreateRope(spec)              its id. spec = {
-                                       origin, tail      ENDs (server/state.lua): { type = 'held', heldBy },
-                                                         { type = 'vehicle', netId, offset | edge = 'front' | 'back' },
-                                                         { type = 'object', netId (0: a map prop), model, worldPos,
-                                                           offset, point, still?, mass? }, { type = 'fixed', pos }
-                                                         mass: what a prop really weighs (kg). The game can't read
-                                                         a prop's weight, so the rope guesses from its box (100 kg a
-                                                         cubic metre); a heavy prop's resource says, or the rope
-                                                         throws it about like a light one (a torn pump)
-                                       length = 3.0      metres (the item rope's, Config.Rope.Length, when left out)
-                                       link = 0.25       metres between its nodes (the item rope's when left out).
-                                                         Never more than 64 nodes: past that the links are longer.
-                                                         Kept with the rope as it is made: a change to Config.Rope
-                                                         later (the settings page) never resizes it
-                                       player = source   the player it is for (whose game builds it first, and
-                                                         whose nearness keeps it simulated)
-                                       kind = 'hose'     a tag of the resource's own, for its own finding
-                                       locked = true     nobody grabs, ties, puts down, coils or hangs off it: the
-                                                         resource moves it (SetRopeEnd)
-                                       take = false      (unlocked) nobody picks its ends up or unties them
-                                       hang = false      (unlocked) nobody hangs off it
-                                       look = { model, modelNoShadow, thickness }   its own pieces (model space
-                                                         as whip_rope_seg's, docs/whip_rope_seg.txt)
-                                       collide = { spacing = 1, vehicles = true, props = true }   every Nth node
-                                                         probed against the world; cars or not, props or not
-                                                         (left out: whip_rope's Config.WorldCollision.Vehicles,
-                                                         and .Props). The map is always probed
-                                       heldAt = { model, offset }   a held end sits at `offset` on the prop of
-                                                         `model` in that hand (a nozzle's back), not the hand
-                                       watch = { stretch = 0.35, holdMs = 250, broken = true }   say when it is
-                                                         pulled that far past its length (whip_rope:ropeStretched),
-                                                         and when a map prop it is tied to is blown up
-                                                         (whip_rope:ropeEndBroken)
-                                       maxStretch = 0.2  a hard length: past 20% the two ends are drawn together
-                                                         by one pull, each by what it weighs (a car feels the
-                                                         prop it drags), at most a very strong hose's pull. Not
-                                                         one other ropes hold back, nor a car driving away from
-                                                         something that does not move. Left out, the rope is
-                                                         elastic with no hard end, as every rope of whip_rope's own
-                                    }
-      SetRopeEnd(id, which, end)    'origin' | 'tail'
-      SetRopeRules(id, rules)       { take?, hang?, stretch? }: from now on (stretch: watch.stretch; false stops it)
-      RemoveRope(id)
-      GetRope(id)                   { kind, origin, tail, length } — or nil
+      CreateRope(spec)              makes a rope: its id, or false and why. spec:
+        origin, tail      ENDs (server/state.lua): { type = 'held', heldBy }, { type = 'fixed', pos },
+                          { type = 'vehicle', netId, offset | edge = 'front' | 'back' },
+                          { type = 'object', netId (0: a map prop), model, worldPos, offset, point, still?, mass? }
+                          (mass: kg; left out, guessed from the prop's size)
+        length = 3.0      metres (default Config.Rope.Length)
+        link = 0.25       metres between nodes (default the item rope's); at most 64 nodes, longer links past that
+        player = source   the player it is for: their game builds it first, and their nearness keeps it simulated
+        kind = 'hose'     a tag of the resource's own
+        locked = true     players can't grab, tie, put down, coil or hang off it; the resource moves it (SetRopeEnd)
+        take = false      (unlocked) players can't pick its ends up or untie them
+        hang = false      (unlocked) players can't hang off it
+        look = { model, modelNoShadow, thickness }   its own pieces (docs/whip_rope_seg.txt)
+        collide = { spacing = 1, vehicles = true, props = true }   world probing (default Config.WorldCollision)
+        heldAt = { model, offset }   a held end sits at `offset` on the prop of `model` in that hand
+        watch = { stretch = 0.35, holdMs = 250, broken = true }   raises ropeStretched and ropeEndBroken (below)
+        maxStretch = 0.2  a hard length 20% past its own; left out, the rope is elastic
+      SetRopeEnd(id, which, end)    moves end 'origin' | 'tail': true, or false and why
+      SetRopeRules(id, rules)       { take?, hang?, stretch? } from now on (stretch false stops the watch): true, or
+                                    false and why
+      RemoveRope(id)                takes it away: true, or false and why
+      GetRope(id)                   { kind, origin, tail, length }, or false and why
 
-    A resource's rope is the resource's: it stays when the player it was for leaves, and goes when the resource
-    stops. Only its resource changes it — an admin's /clearropes aside, which takes it away and says so. Never an
-    item: nobody coils it up, locked or not. A player who dies holding a locked rope's end keeps it till the resource
-    moves it.
+    A resource's rope stays when its player leaves, goes when the resource stops, and is never an item.
 
-    THE NOTICES are server events, for whoever listens (the resource looks for its own ids):
-      whip_rope:ropeStretched (id, resource)          believed when its ends really are that far apart, and the
-                                                      player saying so is near it
-      whip_rope:ropeEndBroken (id, which, resource)
-      whip_rope:ropeRemoved (id, resource, why)       whip_rope took it away itself (an admin's /clearropes): the id
-                                                      is gone, forget it
-    ...and one on the game of the player holding an end (client/drag.lua):
-      whip_rope:pulledFromHand (id, which, resource)  its other end, tied to a car or prop going away, dragged them
-                                                      along (Config.Drag) and they let go — or died. A locked rope's
-                                                      end stays theirs till the resource moves it (SetRopeEnd): letting
-                                                      go is the resource's to do, its own way
+    Server events: whip_rope:ropeStretched (id, resource), whip_rope:ropeEndBroken (id, which, resource),
+    whip_rope:ropeRemoved (id, resource, why) when whip_rope took it away itself (an admin's /clearropes).
+    Client event (client/drag.lua): whip_rope:pulledFromHand (id, which, resource), the holder dragged off and let go,
+    or died; a locked rope's end stays theirs till the resource moves it.
 
-    ON A GAME (client/api.lua):
-      GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or nil (not tied to one, not
-                                    streamed in here yet, or no such rope here): an end moved with SetRopeEnd has
-                                    reached this game once it answers the new one
+    Client exports (client/api.lua):
+      GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or false and why
+      GetRopeTension(id), GetRopeState(id), GetRopeNode(id, index)   how hard it pulls, its state, where a node is
+      HangOnRope(id, node?), LetGoOfRope(), GetHangState()   this player hangs off it, lets go, and their hang state
 ]]
 
 local WHICH = { origin = true, tail = true }
@@ -82,13 +48,16 @@ local function vec(t)
     return { x = x + 0.0, y = y + 0.0, z = z + 0.0 }
 end
 
---- An end as a resource wrote it, made one the games read. Nil and why when it is not one.
+--- A resource's end made into one the games read, or nil and why.
 local function endOf(e)
     if type(e) ~= 'table' then return nil, 'an end is a table: { type = ... }' end
     local t = e.type
     if t == 'held' then
+        -- Someone online now (GetPlayerName throws outside 1-65535)
         local src = tonumber(e.heldBy)
-        if not src then return nil, 'a held end names heldBy (a player)' end
+        if not src or src < 1 or src > 65535 or not GetPlayerName(src) then
+            return nil, 'a held end names heldBy (a player online now)'
+        end
         return { type = 'held', heldBy = src }
     elseif t == 'fixed' then
         local pos = vec(e.pos)
@@ -98,8 +67,9 @@ local function endOf(e)
     elseif t == 'vehicle' then
         local netId = tonumber(e.netId)
         if not netId or netId <= 0 then return nil, 'a vehicle end names netId' end
-        if e.edge ~= nil and e.edge ~= 'front' and e.edge ~= 'back' then return nil, "a vehicle end's edge is 'front' or 'back'" end
-        return { type = 'vehicle', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 }, edge = e.edge }
+        if e.edge and e.edge ~= 'front' and e.edge ~= 'back' then return nil, "a vehicle end's edge is 'front' or 'back'" end
+        return { type = 'vehicle', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 },
+            edge = e.edge or nil }
     elseif t == 'object' then
         local netId = tonumber(e.netId) or 0
         local out = { type = 'object', netId = netId, offset = vec(e.offset) or { x = 0.0, y = 0.0, z = 0.0 } }
@@ -122,7 +92,7 @@ end
 
 --- Where a rope is first laid out: its origin's point, else its tail's.
 local function startOf(rope)
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         local e = rope[which]
         local p = e.point or e.pos or e.worldPos
         if p then return { x = p.x, y = p.y, z = p.z } end
@@ -136,7 +106,7 @@ end
 local function optsOf(spec)
     local o = {}
     o.locked = spec.locked == true or nil
-    -- Unlocked, what players may still not do: pick its ends up (or untie them), hang off it
+    -- Unlocked: whether players may pick its ends up (or untie them) and hang off it
     o.noTake = spec.take == false or nil
     o.noHang = spec.hang == false or nil
     if type(spec.look) == 'table' then
@@ -169,12 +139,11 @@ local function optsOf(spec)
     return o
 end
 
---- The most nodes a resource's rope has (the item rope has 24 by default, a pump's hose 25). A longer or finer one gets
---- longer links instead, said once per resource.
+--- The most nodes a resource's rope has: past it the links get longer, printed once per resource.
 local MAX_NODES = 64
 local clampSaid = {}
 
---- A rope for `resource`. Its id, or nil and why. (whip_rope's own code calls this as the exports do.)
+--- A rope for `resource`: its id, or nil and why.
 function Ropes.create(spec, resource)
     if type(spec) ~= 'table' then return nil, 'spec is a table' end
     local origin, why = endOf(spec.origin)
@@ -186,7 +155,7 @@ function Ropes.create(spec, resource)
     local length = math.max(0.5, math.min(100.0, tonumber(spec.length) or Config.Rope.Length))
     local link = math.max(0.05, tonumber(spec.link) or Config.Rope.SegmentLength)
     local nodes = math.max(4, math.floor(length / link + 0.5) + 1)
-    -- Every node is simulated and probed on every game near it, every frame: MAX_NODES at most, the links longer
+    -- Every node costs every game near it each frame: MAX_NODES at most, with longer links
     if nodes > MAX_NODES then
         if not clampSaid[resource] then
             clampSaid[resource] = true
@@ -196,10 +165,8 @@ function Ropes.create(spec, resource)
         nodes = MAX_NODES
     end
 
-    local id = Ropes.nextId
-    Ropes.nextId = id + 1
     local rope = {
-        id = id, owner = tonumber(spec.player) or 0, createdAt = os.time(),
+        owner = tonumber(spec.player) or 0, createdAt = os.time(),
         kind = type(spec.kind) == 'string' and spec.kind:sub(1, 32) or nil,
         nodes = nodes, link = length / (nodes - 1),
         origin = origin, tail = tail,
@@ -209,12 +176,10 @@ function Ropes.create(spec, resource)
     rope.originPosition = startOf(rope)
     if not rope.originPosition then return nil, 'neither end is anywhere yet' end
     -- A loose end lies where the rope is laid out (Ropes.loose: so it can be found)
-    for _, which in ipairs({ 'origin', 'tail' }) do
+    for _, which in ipairs(Ropes.ENDS) do
         if rope[which].type == 'free' and not rope[which].at then rope[which].at = rope.originPosition end
     end
-    Ropes.all[id] = rope
-    TriggerClientEvent('whip_rope:spawned', -1, Ropes.payload(rope))
-    return id
+    return Ropes.add(rope)
 end
 
 --- Move one end of `resource`'s rope.
@@ -224,15 +189,15 @@ function Ropes.setEnd(id, which, e, resource)
     if not WHICH[which] then return false, "which is 'origin' or 'tail'" end
     local made, why = endOf(e)
     if not made then return false, why end
-    -- Let go: loose where that end was, so the rope can still be found (Ropes.loose)
+    -- Let go: loose where that end was (Ropes.loose)
     if made.type == 'free' then made = Ropes.loose(rope[which]) end
     rope[which] = made
     Ropes.sendEnds(rope, which == 'origin', which == 'tail')
     return true
 end
 
---- What `resource`'s rope lets players do, and how far it may be pulled before it says so, from now on: `rules` =
---- { take?, hang?, stretch? }. A field left out stays as it was; stretch false stops the stretch watch. Every game is told.
+--- `resource`'s rope's rules from now on: `rules` = { take?, hang?, stretch? }; a field left out stays, stretch false
+--- stops the stretch watch.
 function Ropes.setRules(id, rules, resource)
     local rope = Ropes.all[tonumber(id)]
     if not rope or rope.byResource ~= resource then return false, 'not your rope' end
@@ -257,7 +222,7 @@ end
 --- Take `resource`'s rope away.
 function Ropes.removeOwn(id, resource)
     local rope = Ropes.all[tonumber(id)]
-    if not rope or rope.byResource ~= resource then return false end
+    if not rope or rope.byResource ~= resource then return false, 'not your rope' end
     Ropes.remove(rope.id)
     return true
 end
@@ -286,7 +251,7 @@ end)
 
 exports('GetRope', function(id)
     local rope = Ropes.all[tonumber(id)]
-    if not rope then return nil end
+    if not rope then return false, 'no such rope' end
     return { kind = rope.kind, origin = rope.origin, tail = rope.tail, length = Ropes.length(rope) }
 end)
 
@@ -301,11 +266,11 @@ AddEventHandler('onResourceStop', function(res)
 end)
 
 -- ============================================================================
--- THE NOTICES (client/api.lua's watch says; the server believes what it can check)
+-- THE NOTICES (from client/api.lua's watch, checked here)
 -- ============================================================================
 
---- Pulled past its `watch.stretch`: believed when its ends really are most of that far apart (some of the stretch
---- is the pull taking up slack), and the player saying so is near it.
+--- Pulled past `watch.stretch`: believed when its ends are its length plus 60% of that stretch apart (some of the
+--- stretch is slack taken up) and the sender is near it.
 local function onStretched(source, _, ropeId)
     local rope = Ropes.all[ropeId]
     local w = rope and rope.opts and rope.opts.watch
@@ -318,8 +283,7 @@ local function onStretched(source, _, ropeId)
     Ropes.changed('stretched', rope, source)
 end
 
--- Explosions the server has seen lately: { { x, y, z, at }, ... }. OneSync routes every game's explosion through the
--- server (explosionEvent), so a map prop said to be blown up is believed only with one near it just now.
+-- Explosions seen lately (OneSync's explosionEvent): { { x, y, z, at }, ... }
 local BLAST_REACH = 15.0     -- m from the prop
 local BLAST_KEEP_MS = 10000
 local blasts = {}
@@ -343,8 +307,7 @@ local function blastNear(p)
     return false
 end
 
---- A map prop one of its ends is tied to was blown up, says a game near it: believed when the server saw an explosion
---- by it just now (a game saying so with none is not).
+--- A game says a map prop an end is tied to was blown up: believed only with an explosion seen near it.
 local function onEndBroken(source, _, ropeId, which)
     local rope = Ropes.all[ropeId]
     local w = rope and rope.opts and rope.opts.watch
@@ -362,6 +325,6 @@ Whip.register(function()
     }, onStretched)
     exports.whip_core:SecureEvent('whip_rope:endBroken', {
         rateLimit = 500, burst = 2,
-        params = { { 'ropeId', 'id', 1, 2147483647 }, { 'which', 'enum', { 'origin', 'tail' } } },
+        params = { { 'ropeId', 'id', 1, 2147483647 }, { 'which', 'enum', Ropes.ENDS } },
     }, onEndBroken)
 end)

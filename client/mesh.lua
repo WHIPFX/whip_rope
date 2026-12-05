@@ -1,31 +1,18 @@
 --[[
-    whip_rope — HOW THE ROPE IS DRAWN, BEYOND A PROP PER NODE
-
-    'segments': one rope piece per gap between two points (the nodes, or the spline's samples).
-    The piece is whip_rope_seg (docs/whip_rope_seg.txt): a capsule SegmentLength (0.25 m) long on its
-    own +Y, centred on its origin. Each frame SetEntityMatrix puts it
-      * at the middle of the two points,
-      * with +Y along the gap, scaled to the gap's length (a stretched rope stretches its pieces).
-        With no overlap the rounded caps sit on the nodes, so neighbours meet and the strands line up;
-        overlap puts lumps on bends,
-      * with X and Z scaled by the thickness, both equally (unequal scaling breaks the lighting).
-
-    The roll is carried from piece to piece (a rotation-minimising frame), so the strand twist runs
-    across joints instead of jumping.
+    The rope looks beyond a prop per node: 'segments', 'gta', 'gtawhip' and 'poly'.
+    'segments': one whip_rope_seg piece (a capsule SegmentLength long on +Y) per gap, put each frame at the gap's
+    middle with +Y along it, scaled to its length, and X and Z scaled equally by the thickness (unequal scaling
+    breaks the lighting). The roll is carried piece to piece (a rotation-minimising frame) so the strands line up.
 ]]
 
 Rope.Mesh = {}
 
-local function dot(a, b) return a.x * b.x + a.y * b.y + a.z * b.z end
-local function cross(a, b)
-    return vector3(a.y * b.z - a.z * b.y, a.z * b.x - a.x * b.z, a.x * b.y - a.y * b.x)
-end
+local dot, cross = Rope.Geo.dot, Rope.Geo.cross
 
 local WORLD_UP = vector3(0.0, 0.0, 1.0)
 local WORLD_X = vector3(1.0, 0.0, 0.0)
 
---- A first "right" square to `t`: across it, level with the ground (or along X for a rope hanging
---- straight down).
+--- A first "right" square to `t` and level (or along X for a rope hanging straight down).
 local function startRight(t)
     local r = cross(t, WORLD_UP)
     local len = #r
@@ -36,13 +23,12 @@ local function startRight(t)
     return r / len
 end
 
---- Every piece's matrix along `points` (vector3s, in order), into `out[k]` = { f, r, u, at } with the
---- scales applied: f along the gap, as (its length + overlap) / the model's own length; r and u the
---- thickness (the SAME on both, or the model's lighting bends). Pure: no natives.
+--- Every piece's matrix along `points` into `out[k]` = { f, r, u, at }, scaled: f to (gap + overlap) / modelLength,
+--- r and u to the thickness. Pure: no natives.
 ---@param points vector3[]
----@param thickness number    scale on the model's own X and Z
----@param overlap number      metres added to each piece's length
----@param modelLength number  the model's own length along +Y (metres)
+---@param thickness number    scale on the model's X and Z
+---@param overlap number      m added to each piece's length
+---@param modelLength number  m: the model's length along +Y
 function Rope.Mesh.Frames(points, thickness, overlap, out, modelLength)
     out = out or {}
     modelLength = modelLength or 1.0
@@ -78,7 +64,7 @@ end
 -- THE PIECES ON THIS GAME
 -- ============================================================================
 
---- The pieces for a rope, of `model` (loaded already: client/visuals.lua's Rope.LoadLook).
+--- Make a rope's pieces of `model` (already loaded).
 function Rope.Mesh.Create(rope, pointCount, model)
     rope.segments = {}
     rope.segmentFrames = {}
@@ -96,8 +82,7 @@ function Rope.Mesh.Create(rope, pointCount, model)
     end
 end
 
---- Deletes only our own pieces (checked by the model they were made with, which the shadows setting may
---- have changed since), never whatever a stale handle now names.
+--- Deletes only our own pieces (checked by model), never whatever a stale handle now names.
 function Rope.Mesh.Delete(rope)
     local model = rope.segmentModel
     for _, prop in ipairs(rope.segments or {}) do
@@ -110,8 +95,7 @@ end
 -- ============================================================================
 -- GTA'S OWN ROPE, PINNED ALONG OURS (Config.Visuals.Style = 'gta')
 -- ============================================================================
--- One of GTA's ropes with every vertex pinned each frame along ours: one continuous textured tube, no
--- props or seams, and no physics of its own. Drawing only; our simulation and sync are unchanged.
+-- A GTA rope with every vertex pinned along ours each frame: one seamless tube, drawing only.
 
 local ropeTexturesLoaded = false
 
@@ -134,15 +118,14 @@ local function along(points, cum, s, k)
     if t < 0 then t = 0 elseif t > 1 then t = 1 end
     return points[k] + (points[k + 1] - points[k]) * t, k
 end
-Rope.Mesh.Along = along
 
---- GTA's rope of `ropeType` for one of ours (its textures loaded already: Rope.Mesh.EnsureGtaTextures).
+--- GTA's rope of `ropeType` for one of ours (textures already loaded).
 function Rope.Mesh.CreateGta(rope, ropeType)
     if not ropeTexturesLoaded then return false end
     local a = rope.nodes[1].position
-    local len = (#rope.nodes - 1) * Rope.LinkLength(rope)
+    local len = Rope.LengthOf(rope)
     local handle = AddRope(a.x, a.y, a.z, 0.0, 0.0, 0.0, len, ropeType or 4,
-        ---@diagnostic disable-next-line: redundant-parameter -- the last (0) is the native's unkPtr, passed in by FiveM; the natives library leaves it out
+        ---@diagnostic disable-next-line: redundant-parameter -- the last (0) is the native's unkPtr, missing from the natives library
         len, 0.5, 0.0, false, false, false, 1.0, false, 0)
     if not handle or not DoesRopeExist(handle) then return false end
     RopeSetUpdatePinverts(handle)
@@ -201,7 +184,7 @@ function Rope.Mesh.Update(rope, points)
         end
     end
     if not any then return end
-    -- A rope with its own look keeps that look's thickness (its piece is made at its size: a pump's hose)
+    -- A rope with its own look keeps that look's thickness
     local look = rope.opts and rope.opts.look
     local thickness = look and (look.thickness or 1.0) or Config.Visuals.SegmentThickness or 1.0
     local frames = Rope.Mesh.Frames(points, thickness,
@@ -219,4 +202,333 @@ function Rope.Mesh.Update(rope, points)
             end
         end
     end
+end
+
+-- ============================================================================
+-- GTA'S OWN ROPE IN WHIP'S LOOK (Config.Visuals.Style = 'gtawhip')
+-- ============================================================================
+-- GTA's rope renderer with a rope type of our own (REGISTER_ROPE_DATA: whip's textures, radius and sides), drawn as
+-- 'gta' is. The game holds a fixed number of rope types until the session ends, and registering one unloads the rope
+-- textures, so each set of settings is registered once (at most MAX_TYPES, then the last is reused).
+
+local MAX_TYPES = 6
+local whipTypes = {}      -- [the settings, as one string] = rope type
+local whipTypeCount = 0
+local whipTypeNow = nil   -- the type for the settings now (Rope.Mesh.LoadWhipRope)
+local poolFull = false    -- the game took no more: not asked again (FiveM warns in F8 each time)
+
+local function whipSettings()
+    local v = Config.Visuals
+    return {
+        sections = math.max(3, math.floor(tonumber(v.WhipSections) or 8)),
+        radius = math.max(0.001, tonumber(v.WhipRadius) or 0.0175),
+        diffuse = v.WhipDiffuse or 'whip_rope_seg_d',
+        normal = v.WhipNormal or 'whip_rope_seg_n',
+        mapping = tonumber(v.WhipDistanceMapping) or 8.0,
+        uvAround = tonumber(v.WhipUVScaleAround) or 1.0,
+        uvAlong = tonumber(v.WhipUVScaleAlong) or 1.0,
+        fresnel = tonumber(v.WhipSpecularFresnel) or 0.97,
+        falloff = tonumber(v.WhipSpecularFalloff) or 40.0,
+        shine = tonumber(v.WhipSpecularIntensity) or 0.1,
+        bump = tonumber(v.WhipBumpiness) or 1.0,
+    }
+end
+
+local function whipKey(w)
+    return table.concat({ w.sections, w.radius, w.diffuse, w.normal, w.mapping, w.uvAround, w.uvAlong, w.fresnel,
+        w.falloff, w.shine, w.bump }, '|')
+end
+
+--- A texture dictionary streamed in, waiting up to 3 s: loaded? Waits: from a thread.
+local function streamDict(dict)
+    RequestStreamedTextureDict(dict, false)
+    local deadline = GetGameTimer() + 3000
+    while not HasStreamedTextureDictLoaded(dict) and GetGameTimer() < deadline do Wait(50) end
+    return HasStreamedTextureDictLoaded(dict) and true or false
+end
+
+--- Whip's rope type for the settings now (registered if new), with the rope textures loaded (whip's dictionary
+--- first). False when the game takes no more rope types or the textures won't load. Waits: from a thread.
+function Rope.Mesh.LoadWhipRope()
+    local w = whipSettings()
+    local key = whipKey(w)
+    local t = whipTypes[key]
+    if not t then
+        streamDict(Config.Visuals.WhipTextureDict or 'whip_rope_seg')
+        if whipTypeCount >= MAX_TYPES or poolFull then
+            t = whipTypeNow
+        else
+            t = RegisterRopeData(w.sections, w.radius, w.diffuse, w.normal, w.mapping, w.uvAround, w.uvAlong,
+                w.fresnel, w.falloff, w.shine, w.bump, -1)
+            if type(t) == 'number' then
+                whipTypes[key] = t
+                whipTypeCount = whipTypeCount + 1
+                -- Registering unloads the rope textures: loaded again below
+                ropeTexturesLoaded = false
+            else
+                poolFull = true
+            end
+        end
+        if type(t) ~= 'number' then return false end
+    end
+    whipTypeNow = t
+    return Rope.Mesh.EnsureGtaTextures()
+end
+
+--- The rope type 'gtawhip' draws in now (after Rope.Mesh.LoadWhipRope), or nil.
+function Rope.Mesh.WhipRopeType() return whipTypeNow end
+
+-- ============================================================================
+-- DRAWN TRIANGLES (Config.Visuals.Style = 'poly')
+-- ============================================================================
+-- Textured triangles, no entities, drawn every frame (asleep or at rest too) within PolyDistance of the camera.
+-- They take no light of their own, so it is baked into each corner's colour: brighter facing the camera and the sky,
+-- darker at the edges, dimmer at night.
+--   PolySides 1   a strip turned to face the camera: 2 triangles a gap
+--   PolySides 2   the same strip with a centre line, shaded round: 4 a gap
+--   PolySides 3+  a tube of that many sides, only the sides facing the camera drawn
+-- A triangle shows from one side only: PolyFaces picks 'front' (anticlockwise from the camera), 'back' or 'both'.
+
+local DRAW_TRI_HASH = 0x736D7AA1B750856B   -- DRAW_TEXTURED_POLY_WITH_THREE_COLOURS (b877+)
+local drawTri = DrawTexturedPolyWithThreeColours or function(...) Citizen.InvokeNative(DRAW_TRI_HASH, ...) end
+local UV_W = 1.0
+
+local polyLoaded = {}
+
+--- The drawn rope's texture dictionary, streamed in. Waits: from a thread.
+function Rope.Mesh.LoadPolyTextures()
+    local dict = Config.Visuals.PolyTextureDict or 'whip_rope_seg'
+    if polyLoaded[dict] then return true end
+    polyLoaded[dict] = streamDict(dict)
+    return polyLoaded[dict]
+end
+
+--- Let the drawn rope's textures go (whip_rope stopping).
+function Rope.Mesh.ReleasePolyTextures()
+    for dict, loaded in pairs(polyLoaded) do
+        if loaded then SetStreamedTextureDictAsNoLongerNeeded(dict) end
+    end
+    polyLoaded = {}
+end
+
+--- The light of day on a drawn rope (1 at noon, 0.35 at night), from the game's clock: once a frame.
+local lightFrame, lightNow = -1, 1.0
+local function daylight()
+    if lightFrame == Rope.Frame then return lightNow end
+    local h = GetClockHours() + GetClockMinutes() / 60.0
+    local sun = math.sin((h - 6.0) / 12.0 * math.pi)
+    lightNow = 0.35 + 0.65 * math.max(0.0, math.min(1.0, sun * 1.5))
+    lightFrame = Rope.Frame
+    return lightNow
+end
+
+--- One triangle (corners a, b, c: { x, y, z, shade, u, v }), turned the way PolyFaces says.
+local function tri(a, b, c, faces, cx, cy, cz, dict, tex)
+    local ux, uy, uz = b[1] - a[1], b[2] - a[2], b[3] - a[3]
+    local vx, vy, vz = c[1] - a[1], c[2] - a[2], c[3] - a[3]
+    local nx, ny, nz = uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx
+    -- Seen from the camera, a b c turn anticlockwise when their normal points at it
+    local towardCamera = nx * (cx - a[1]) + ny * (cy - a[2]) + nz * (cz - a[3]) > 0.0
+    if faces == 'both' or (faces == 'front') == towardCamera then
+        drawTri(a[1], a[2], a[3], b[1], b[2], b[3], c[1], c[2], c[3],
+            a[4], a[4], a[4], 255, b[4], b[4], b[4], 255, c[4], c[4], c[4], 255,
+            dict, tex, a[5], a[6], UV_W, b[5], b[6], UV_W, c[5], c[6], UV_W)
+    end
+    if faces == 'both' or (faces == 'front') ~= towardCamera then
+        drawTri(a[1], a[2], a[3], c[1], c[2], c[3], b[1], b[2], b[3],
+            a[4], a[4], a[4], 255, c[4], c[4], c[4], 255, b[4], b[4], b[4], 255,
+            dict, tex, a[5], a[6], UV_W, c[5], c[6], UV_W, b[5], b[6], UV_W)
+    end
+end
+
+-- Corner tables, reused frame to frame (a drawn rope makes no garbage)
+local corners = {}
+local function corner(k)
+    local c = corners[k]
+    if not c then c = {}; corners[k] = c end
+    return c
+end
+local function setCorner(c, x, y, z, shade, u, v)
+    c[1], c[2], c[3], c[4], c[5], c[6] = x, y, z, shade, u, v
+    return c
+end
+
+--- A strip along `points` turned to face the camera; `round`: with a centre line, shaded round.
+local function strip(points, cx, cy, cz, r, light, round, faces, dict, tex, lays)
+    local n = #points
+    local s = 0.0
+    local lastSx, lastSy, lastSz = 1.0, 0.0, 0.0
+    local edge = (round and 0.55 or 0.85) * light * 255.0
+    local mid = light * 255.0
+    local prev = 0
+    for i = 1, n do
+        local p = points[i]
+        local a, b = points[i > 1 and i - 1 or 1], points[i < n and i + 1 or n]
+        local tx, ty, tz = b.x - a.x, b.y - a.y, b.z - a.z
+        local ox, oy, oz = cx - p.x, cy - p.y, cz - p.z
+        -- Across the rope, square to the way to the camera
+        local sx, sy, sz = ty * oz - tz * oy, tz * ox - tx * oz, tx * oy - ty * ox
+        local sl = math.sqrt(sx * sx + sy * sy + sz * sz)
+        if sl > 1e-9 then
+            sx, sy, sz = sx / sl, sy / sl, sz / sl
+            lastSx, lastSy, lastSz = sx, sy, sz
+        else
+            sx, sy, sz = lastSx, lastSy, lastSz
+        end
+        if i > 1 then s = s + #(p - points[i - 1]) end
+        local v = s * lays
+        local base = i % 2 == 0 and 0 or 3
+        local L = setCorner(corner(base + 1), p.x + sx * r, p.y + sy * r, p.z + sz * r, edge, 0.25, v)
+        local C = setCorner(corner(base + 2), p.x, p.y, p.z, mid, 0.5, v)
+        local R = setCorner(corner(base + 3), p.x - sx * r, p.y - sy * r, p.z - sz * r, edge, 0.75, v)
+        if i > 1 then
+            local pb = prev
+            local L0, C0, R0 = corners[pb + 1], corners[pb + 2], corners[pb + 3]
+            if round then
+                tri(L0, C0, C, faces, cx, cy, cz, dict, tex)
+                tri(L0, C, L, faces, cx, cy, cz, dict, tex)
+                tri(C0, R0, R, faces, cx, cy, cz, dict, tex)
+                tri(C0, R, C, faces, cx, cy, cz, dict, tex)
+            else
+                tri(L0, R0, R, faces, cx, cy, cz, dict, tex)
+                tri(L0, R, L, faces, cx, cy, cz, dict, tex)
+            end
+        end
+        prev = base
+    end
+end
+
+--- A tube corner's light: facing the camera, and a little from the sky above.
+local function tubeShade(q, cx, cy, cz, light)
+    local ox, oy, oz = cx - q[1], cy - q[2], cz - q[3]
+    local ol = math.sqrt(ox * ox + oy * oy + oz * oz)
+    local face = ol > 1e-6 and (q[4] * ox + q[5] * oy + q[6] * oz) / ol or 1.0
+    local k = 0.45 + 0.45 * math.max(0.0, face) + 0.15 * q[6]
+    return math.max(0.0, math.min(1.2, k)) * light * 255.0
+end
+
+--- A tube of `sides` along `points`: a frame carried along the rope (no twist), only the sides facing the camera drawn.
+local ring = { {}, {} }   -- the two rings in use: [k][j] = { x, y, z, nx, ny, nz }
+local function tube(points, cx, cy, cz, r, light, sides, faces, dict, tex, lays)
+    local n = #points
+    local s = 0.0
+    local rx, ry, rz = nil, nil, nil
+    for i = 1, n do
+        local p = points[i]
+        local a, b = points[i > 1 and i - 1 or 1], points[i < n and i + 1 or n]
+        local tx, ty, tz = b.x - a.x, b.y - a.y, b.z - a.z
+        local tl = math.sqrt(tx * tx + ty * ty + tz * tz)
+        if tl < 1e-9 then tx, ty, tz, tl = 0.0, 1.0, 0.0, 1.0 end
+        tx, ty, tz = tx / tl, ty / tl, tz / tl
+        if not rx then
+            -- First: across the rope and level (or along X for a rope hanging straight down)
+            rx, ry, rz = ty, -tx, 0.0
+            if rx * rx + ry * ry < 1e-8 then rx, ry, rz = 1.0, 0.0, 0.0 end
+        end
+        -- Carried on: what the last "right" has along the new way taken out
+        local d = rx * tx + ry * ty + rz * tz
+        rx, ry, rz = rx - tx * d, ry - ty * d, rz - tz * d
+        local rl = math.sqrt(rx * rx + ry * ry + rz * rz)
+        rx, ry, rz = rx / rl, ry / rl, rz / rl
+        local upx, upy, upz = ty * rz - tz * ry, tz * rx - tx * rz, tx * ry - ty * rx
+        if i > 1 then s = s + #(p - points[i - 1]) end
+        local cur = ring[i % 2 + 1]
+        for j = 0, sides - 1 do
+            local ang = j / sides * 2.0 * math.pi
+            local c, sn = math.cos(ang), math.sin(ang)
+            local nx, ny, nz = rx * c + upx * sn, ry * c + upy * sn, rz * c + upz * sn
+            local q = cur[j] or {}
+            cur[j] = q
+            q[1], q[2], q[3], q[4], q[5], q[6] = p.x + nx * r, p.y + ny * r, p.z + nz * r, nx, ny, nz
+        end
+        cur.v = s * lays
+        if i > 1 then
+            local old = ring[(i - 1) % 2 + 1]
+            for j = 0, sides - 1 do
+                local j2 = (j + 1) % sides
+                local A0, A1, B0, B1 = old[j], old[j2], cur[j], cur[j2]
+                -- Facing the camera: the side's middle normal against the way to the camera
+                local mx, my, mz = (A0[4] + A1[4]) * 0.5, (A0[5] + A1[5]) * 0.5, (A0[6] + A1[6]) * 0.5
+                if mx * (cx - A0[1]) + my * (cy - A0[2]) + mz * (cz - A0[3]) > 0.0 then
+                    local u0, u1 = j / sides, (j + 1) / sides
+                    local a0 = setCorner(corner(1), A0[1], A0[2], A0[3], tubeShade(A0, cx, cy, cz, light), u0, old.v)
+                    local a1 = setCorner(corner(2), A1[1], A1[2], A1[3], tubeShade(A1, cx, cy, cz, light), u1, old.v)
+                    local b1 = setCorner(corner(3), B1[1], B1[2], B1[3], tubeShade(B1, cx, cy, cz, light), u1, cur.v)
+                    local b0 = setCorner(corner(4), B0[1], B0[2], B0[3], tubeShade(B0, cx, cy, cz, light), u0, cur.v)
+                    tri(a0, a1, b1, faces, cx, cy, cz, dict, tex)
+                    tri(a0, b1, b0, faces, cx, cy, cz, dict, tex)
+                end
+            end
+        end
+    end
+end
+
+--- The camera this frame, for the drawn ropes.
+local function camera()
+    local c = GetFinalRenderedCamCoord()
+    return c.x, c.y, c.z
+end
+
+--- Is node `k` within `far2` (squared) of the camera?
+local function nodeNear(nodes, k, cx, cy, cz, far2)
+    local p = nodes[k].position
+    local dx, dy, dz = p.x - cx, p.y - cy, p.z - cz
+    return dx * dx + dy * dy + dz * dz <= far2
+end
+
+--- Is a drawn rope near enough the camera to draw? (Its ends or its middle.)
+local function inView(rope, cx, cy, cz)
+    local far = tonumber(Config.Visuals.PolyDistance) or 60.0
+    local far2 = far * far
+    local nodes = rope.nodes
+    local n = #nodes
+    return nodeNear(nodes, 1, cx, cy, cz, far2) or nodeNear(nodes, math.ceil(n / 2), cx, cy, cz, far2)
+        or nodeNear(nodes, n, cx, cy, cz, far2)
+end
+
+--- Draw one rope in view from triangles along `points`, the camera at cx, cy, cz.
+local function drawPoly(rope, points, cx, cy, cz)
+    local v = Config.Visuals
+    local r = tonumber(v.PolyRadius) or 0.0175
+    local sides = math.max(1, math.min(16, math.floor(tonumber(v.PolySides) or 2)))
+    local faces = v.PolyFaces or 'both'
+    local light = daylight() * (tonumber(v.PolyBrightness) or 1.0)
+    local dict, tex = v.PolyTextureDict or 'whip_rope_seg', v.PolyTexture or 'whip_rope_seg_d'
+    local lays = tonumber(v.PolyLaysPerMetre) or 8.0
+    if sides <= 2 then
+        strip(points, cx, cy, cz, r, light, sides == 2, faces, dict, tex, lays)
+    else
+        tube(points, cx, cy, cz, r, light, sides, faces, dict, tex, lays)
+    end
+end
+
+--- Draw one rope from triangles along `points`, this frame: 1, or 0 when it is out of view.
+function Rope.Mesh.DrawPoly(rope, points)
+    local cx, cy, cz = camera()
+    if not inView(rope, cx, cy, cz) then return 0 end
+    drawPoly(rope, points, cx, cy, cz)
+    return 1
+end
+
+--- Draw every triangle rope in view this frame (asleep and at rest too); its points are only worked out when it is.
+function Rope.Mesh.DrawPolyRopes(ropes)
+    local cx, cy, cz
+    for _, rope in pairs(ropes) do
+        if rope.lookStyle == 'poly' and rope.lookReady then
+            if not cx then cx, cy, cz = camera() end
+            if inView(rope, cx, cy, cz) then drawPoly(rope, Rope.RopePoints(rope), cx, cy, cz) end
+        end
+    end
+end
+
+--- Is any rope drawn from triangles near the camera? Then the loop runs every frame, so it never flickers out.
+function Rope.Mesh.PolyInView(ropes)
+    local cx, cy, cz
+    for _, rope in pairs(ropes) do
+        if rope.lookStyle == 'poly' and rope.lookReady then
+            if not cx then cx, cy, cz = camera() end
+            if inView(rope, cx, cy, cz) then return true end
+        end
+    end
+    return false
 end
