@@ -975,6 +975,48 @@ test('fast_helicopter', function()
     end
 end)
 
+test('lift_held_at_its_stop', function()
+    -- An 8 t helicopter on four ropes to a truck wedged behind a building, flown away at full power (20 m/s²). Held at
+    -- the hard stop it is slow, but it is held there, not still: the stop keeps holding it, and the rope is drawn back
+    -- rather than creeping on.
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false, ['RopeContact.Enabled'] = false })
+    local HOVER = 7.5
+    local heli = H.addVehicle({ pos = vec(0, 0, HOVER), mass = 8000, netId = 1, halfHeight = 1.5 })
+    local wedgedAt = vec(0, 0, 0.9)
+    local truck = H.addVehicle({ pos = wedgedAt, mass = 2700, netId = 2, halfHeight = 0.9 })
+    local ropes = {}
+    for _, x in ipairs({ -1, 1 }) do
+        for _, y in ipairs({ -1, 1 }) do
+            ropes[#ropes + 1] = H.rope({ origin = { vehicle = heli, offset = vec(0.3 * x, 0.3 * y, -1.6) },
+                tail = { vehicle = truck, offset = vec(0.9 * x, 2.2 * y, 0.5) } })
+        end
+    end
+    local function most()
+        local m = -1.0
+        for _, r in ipairs(ropes) do m = math.max(m, stretchOf(r)) end
+        return m
+    end
+    local t, at3 = 0.0, nil
+    H.run(12.0, 60, function()
+        t = t + 1 / 60
+        -- the pilot: full power away, holding the hover height
+        local e = H.entity(heli)
+        local ax = e.vel.x < 20.0 and 20.0 or 0.0
+        local az = 9.81 + math.max(-6.0, math.min(6.0, 4.0 * (HOVER - e.pos.z) - 3.0 * e.vel.z))
+        e.vel = e.vel + vec(ax, -e.vel.y * 2.0, az) * (1 / 60)
+        -- the building puts the truck back
+        local tr = H.entity(truck)
+        tr.pos, tr.vel = wedgedAt, vec(0, 0, 0)
+        if not at3 and t >= 3.0 then at3 = most() end
+    end)
+    local final = most()
+    print(('  stretched %s%% at 3 s, %s%% at 12 s; the helicopter %s m out'):format(fmt(at3 * 100), fmt(final * 100),
+        fmt(H.entity(heli).pos.x)))
+    check(final < at3, 'held at its stop: drawn back, never creeping on')
+    check(H.entity(heli).pos.x < 9.0, 'the helicopter is held near the hard stop')
+end)
+
 test('tow_at_15_fps', function()
     -- A tow at 15 fps (four steps a frame): the towed car keeps up and is never flung.
     H.reset()

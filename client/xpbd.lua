@@ -21,6 +21,7 @@ local BACKSTOP = 40.0         -- m/s² on a BASE_KG car: the most the backstop p
 local BACKSTOP_SHARE = 1.5    -- the pull and the backstop together: at most this times the rope's ceiling on a thing
 local HARD_CATCH = 2.0        -- /s: against an anchor, the share of the way past the hard stretch closed back a second
 local HARD_CATCH_MAX = 0.5    -- m/s: and no faster
+local HELD_MS = 500           -- ms: a thing a hard stop held against an anchor this lately is held there, not still
 local HELD_AT = 0.9           -- a rope this share of its hard stretch on holds what it is tied to (an anchor, held down)
 local CLOSING = -0.05         -- m/s: the ends closing faster than this, the rope springs back (classic's)
 local MAX_STRAIN = 3.0        -- the links never take more stretch than this (a rope 4 times its length is gone)
@@ -162,6 +163,8 @@ end
 
 -- THE ENDS
 
+local HELD = {}   -- [entity] = when a hard stop last held it against an anchor (Rope.Now())
+
 --- Has this end's thing been tied long enough to pull (Coupling.AttachGraceMs)?
 local function settled(rope, which, now)
     return Rope.Phys.graceOver(rope, which, now)
@@ -217,7 +220,9 @@ local function setupEnd(rope, s, k, which, dt, now)
         ---@cast mass -nil
         e.role, e.entity, e.isVehicle = 'body', entity, isVehicle
         e.mass = math.max(mass, MIN_BODY_KG)
-        e.still = P.isStill(rope, which)
+        -- Slowed by a hard stop, a thing pulling away is held, not still: it stays the one the stop holds
+        local heldAt = HELD[entity]
+        e.still = P.isStill(rope, which) and not (heldAt and now - heldAt < HELD_MS)
     else
         e.role = endType == 'held' and 'hand' or 'fixed'
     end
@@ -1058,6 +1063,7 @@ local function sideStop(rope, s, e, dk, Lk, rk, px, py, pz, dt)
     local most2 = BACKSTOP_SHARE * cfg.maxAccel * math.max(BASE_KG, e.mass) + against
     j = math.min(j, math.max(0.0, most2 - e.given) * dt)
     if j <= 0.0 then return 0.0 end
+    HELD[e.entity] = Rope.Now()
     local dv = j / e.mass
     if Rope.Phys.weMove(e.entity) then give(rope, e, px * dv, py * dv, pz * dv) end
     r.dx, r.dy, r.dz = r.dx + px * dv, r.dy + py * dv, r.dz + pz * dv
@@ -1135,6 +1141,7 @@ local function backstop(rope, s, dt)
     end
     j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)
     if j <= 0.0 then return end
+    if (w1 > 0.0) ~= (w2 > 0.0) then HELD[(w1 > 0.0 and e1 or e2).entity] = Rope.Now() end
     if r1 then
         local dv = j * w1
         if Rope.Phys.weMove(e1.entity) then give(rope, e1, ax * dv, ay * dv, az * dv) end
@@ -1245,6 +1252,10 @@ function X.EndsAll(ropes, dt)
         tidyAt = 0
         for entity, r in pairs(BODY) do
             if endsStamp - (r.stamp or 0) > 600 then BODY[entity] = nil end
+        end
+        local now = Rope.Now()
+        for entity, at in pairs(HELD) do
+            if now - at > HELD_MS or now < at then HELD[entity] = nil end
         end
     end
 end

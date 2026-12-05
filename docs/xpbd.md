@@ -69,7 +69,7 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
      (Rope.Phys.IMPULSE_FELT), so XPBD gives a car twice its pull. Classic gives it once (its tuning allows for the
      half). The harness models it.
    - **The hard stop.** Past the **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by
-     what each weighs (a still one holds), the pull and it together at most half as much again as that ceiling (the
+     what each weighs (a still one holds; what it slows against one is held there, not still, however slow), the pull and it together at most half as much again as that ceiling (the
      other still: as the ceiling of the one it slows, a tank's on a tank), and at most 40 m/s² from any one thing. An
      end other ropes hold back is dragged like any other: at its hard stop the rope is a chain. But an end HELD DOWN
      holds, as a post: another rope at its hard stop (within 90% of it) ties it back to the ground, or to a thing held
