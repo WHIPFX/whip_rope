@@ -407,12 +407,13 @@ end)
 -- COMMANDS
 -- ============================================================================
 
--- Developer mode only (whip_core decides).
-local function devAllowed()
+--- For a developer-mode command: allowed (whip_core decides)? Says so when not.
+function Rope.DevAllowed()
     if Whip.core:HasDevTools() == true then return true end
     Rope.Util.Notify('That command needs developer mode on (/w)', 'error')
     return false
 end
+local devAllowed = Rope.DevAllowed
 
 -- The overlay, for yourself
 RegisterCommand('ropedebug', function()

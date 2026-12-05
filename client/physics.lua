@@ -105,12 +105,23 @@ end
 
 -- The ends
 
+-- Each end's field names, made once: Rope.EndKey[which].Type is 'originType' or 'tailType'.
+local KEYED = { 'Type', 'HeldBy', 'Position', 'Entity', 'Offset', 'Anchor', 'ObjectActivated', 'NetId', 'Mass',
+    'StillPos', 'MovedAt', 'PullN', 'PullDir', 'HeldUntil', 'Tension', 'GripFor', 'LastCoupleType', 'CoupleGraceUntil',
+    'SmoothedForce', 'Point' }
+local KEY = { origin = {}, tail = {} }
+for which, t in pairs(KEY) do
+    for _, f in ipairs(KEYED) do t[f] = which .. f end
+end
+Rope.EndKey = KEY
+
 -- Where an end ('origin' / 'tail') is held right now, or nil when it is loose.
 local function ResolveEndAnchor(rope, which)
-    local endType = rope[which .. 'Type']
+    local K = KEY[which]
+    local endType = rope[K.Type]
 
     if endType == 'held' then
-        local heldBy = rope[which .. 'HeldBy']
+        local heldBy = rope[K.HeldBy]
         -- A rope with `heldAt` ends on the prop in that hand (a pump's hose at its nozzle)
         if rope.opts and rope.opts.heldAt then
             local p = Rope.HeldPropEnd(rope, heldBy)
@@ -122,10 +133,10 @@ local function ResolveEndAnchor(rope, which)
             return Rope.GetPlayerHandPositionByServerId(heldBy)
         end
     elseif endType == 'fixed' then
-        return rope[which .. 'Position']
+        return rope[K.Position]
     elseif endType == 'vehicle' or endType == 'object' then
-        local entity = rope[which .. 'Entity']
-        local off = rope[which .. 'Offset']
+        local entity = rope[K.Entity]
+        local off = rope[K.Offset]
         -- This game's copy of a take car gone: back on the real car
         if entity and Rope.CopyOf[entity] and not DoesEntityExist(entity) then entity = Rope.CopyGone(rope, which, entity) end
         if entity and DoesEntityExist(entity) and off then
@@ -133,8 +144,8 @@ local function ResolveEndAnchor(rope, which)
         end
         -- A world prop not found on this game yet: where it was tied. Never for one being dragged (it would
         -- catapult the other end).
-        if endType == 'object' and not rope[which .. 'ObjectActivated'] and rope[which .. 'Point'] then
-            return rope[which .. 'Point']
+        if endType == 'object' and not rope[K.ObjectActivated] and rope[K.Point] then
+            return rope[K.Point]
         end
     end
 
@@ -142,14 +153,52 @@ local function ResolveEndAnchor(rope, which)
 end
 Rope.ResolveEndPoint = ResolveEndAnchor
 
--- Each end's field names, made once: Rope.EndKey[which].Type is 'originType' or 'tailType'.
-local END_FIELDS = { 'Type', 'HeldBy', 'Position', 'Entity', 'Offset', 'Anchor', 'ObjectActivated', 'NetId', 'Mass',
-    'StillPos', 'MovedAt', 'PullN', 'PullDir', 'HeldUntil', 'Tension', 'GripFor', 'LastCoupleType', 'CoupleGraceUntil' }
-local KEY = { origin = {}, tail = {} }
-for which, t in pairs(KEY) do
-    for _, f in ipairs(END_FIELDS) do t[f] = which .. f end
+-- The pull's settings (Config.Coupling, Config.Keep) with their defaults, read once a frame into one reused table: the
+-- settings page changes them live, and a new Config table is read at once.
+local tuned, tunedFrame, tunedFrom, tunedKeep = {}, -1, nil, nil
+local function tuning()
+    local c, k = Config.Coupling, Config.Keep
+    if tunedFrame == Rope.Frame and tunedFrom == c and tunedKeep == k then return tuned end
+    tunedFrame, tunedFrom, tunedKeep = Rope.Frame, c, k
+    local t = tuned
+    c = c or {}
+    t.enabled = c.Enabled and true or false
+    t.attachGraceMs = tonumber(c.AttachGraceMs) or 400
+    t.baseMass = c.BaseMass or 1500.0
+    t.steepRope = c.SteepRope or 0.7
+    t.groundLift = c.GroundLift or 0.15
+    t.freeRolling = c.FreeRolling ~= false
+    t.elasticStretch = c.ElasticStretch or 0.15
+    t.elasticPull = c.ElasticPull or 5.0
+    t.elasticCurve = c.ElasticCurve or 1.0
+    t.stiffPull = c.StiffPull or 24.0
+    t.stiffCurve = c.StiffCurve or 1.0
+    t.maxAccel = c.MaxAcceleration or 20.0
+    t.vehicleMaxAccel = c.VehicleMaxAcceleration or 60.0
+    t.propMaxAccel = c.PropMaxAcceleration or 20.0
+    t.handPull = c.HandPull or 2.0
+    t.rebound = c.Rebound or 0.6
+    t.stiffRebound = c.StiffRebound or 0.15
+    t.damping = c.Damping or 0.7
+    t.yankAbsorb = c.YankAbsorb or 0.25
+    t.maxDampingBoost = c.MaxDampingBoost or 1.5
+    t.forceRise = c.ForceRise or 0.5
+    t.forceFall = c.ForceFall or 0.3
+    t.hardCatchUp = c.HardCatchUp or 2.0
+    t.hardCeiling = math.max(1.0, tonumber(c.HardCeiling) or 2.0)
+    t.backstopPull = c.BackstopPull or 40.0
+    t.backstopRamp = math.max(c.BackstopRamp or 0.5, 0.01)
+    t.beyond = math.max(c.MaxStretch or 1.0, (c.ElasticStretch or 0.15) + 0.5)   -- the backstop starts this far past
+    t.pullBack = c.PullBack ~= false
+    t.returnSpeed = c.ReturnSpeed or 3.0
+    t.returnRate = c.ReturnRate or 1.0
+    t.returnAccel = c.ReturnAccel or 6.0
+    t.returnPull = c.ReturnPull or 30.0
+    t.guessShare = k and tonumber(k.GuessShare) or 0.0
+    t.aircraftTwist = tonumber(k and k.AircraftTwist) or 1.0
+    t.splitRelease = k and tonumber(k.SplitRelease) or 0.5
+    return t
 end
-Rope.EndKey = KEY
 
 --- ResolveEndAnchor, cached once per frame (keyed on Rope.Frame and what the end is tied to).
 local function anchorThisFrame(rope, which)
@@ -208,7 +257,7 @@ local function graceOver(rope, which, now)
     local endType = rope[K.Type]
     if rope[K.LastCoupleType] ~= endType then
         rope[K.LastCoupleType] = endType
-        rope[K.CoupleGraceUntil] = now + (tonumber(Config.Coupling and Config.Coupling.AttachGraceMs) or 400)
+        rope[K.CoupleGraceUntil] = now + tuning().attachGraceMs
     end
     return now >= (rope.originCoupleGraceUntil or 0) and now >= (rope.tailCoupleGraceUntil or 0)
 end
@@ -232,9 +281,9 @@ end
 
 --- Where an end another game moves is guessed to be by now (its speed over GuessShare of the lag). For the pull only.
 local function pullPoint(rope, which, there)
-    local share = Config.Keep and tonumber(Config.Keep.GuessShare) or 0.0
+    local share = tuning().guessShare
     if not there or share <= 0.0 then return there end
-    local entity = rope[which .. 'Entity']
+    local entity = rope[KEY[which].Entity]
     local lag = lagOf(rope, entity) * share
     if lag <= 0.0 or not DoesEntityExist(entity) then return there end
     return there + GetEntityVelocity(entity) * lag
@@ -287,7 +336,7 @@ local function bodyOf(rope, which)
     -- A car a Director take drives (or this game's copy of it) follows its recording: it pulls, as a hand does, but is
     -- never pulled
     if isVehicle and (Rope.Driven[rope[K.NetId] or 0] or Rope.CopyOf[entity]) then return nil end
-    return entity, rope[K.Mass] or Config.Coupling.BaseMass or 1500.0, isVehicle
+    return entity, rope[K.Mass] or tuning().baseMass, isVehicle
 end
 Rope.BodyOf = bodyOf
 
@@ -316,8 +365,9 @@ local function pullAgainst(rope, entity, myDir)
     for _, other in pairs(Rope.System.ropes) do
         if other ~= rope and other.simulated ~= false then
             for _, w in ipairs(ENDS) do
-                local pull, d = other[w .. 'PullN'], other[w .. 'PullDir']
-                if other[w .. 'Entity'] == entity and pull and pull > 0.0 and d then
+                local W = KEY[w]
+                local pull, d = other[W.PullN], other[W.PullDir]
+                if other[W.Entity] == entity and pull and pull > 0.0 and d then
                     local c = -(d.x * myDir.x + d.y * myDir.y + d.z * myDir.z)
                     if c > 0.0 then against = against + c * pull end
                 end
@@ -329,11 +379,12 @@ end
 
 --- Held by other ropes: they pull it the other way with at least half this one's pull (kept half a second).
 local function heldByOthers(rope, which)
-    local entity = rope[which .. 'Entity']
-    local mine, myDir = rope[which .. 'PullN'] or 0.0, rope[which .. 'PullDir']
+    local K = KEY[which]
+    local entity = rope[K.Entity]
+    local mine, myDir = rope[K.PullN] or 0.0, rope[K.PullDir]
     if not entity or mine <= 0.0 or not myDir then return false end
     local against = pullAgainst(rope, entity, myDir)
-    local now, key = Rope.Now(), which .. 'HeldUntil'
+    local now, key = Rope.Now(), K.HeldUntil
     if against >= mine * 0.5 then rope[key] = now + 500 end
     if against < mine * 0.1 then rope[key] = nil end
     return now < (rope[key] or 0)
@@ -355,7 +406,7 @@ local function twistOf(rope)
     local eB = rope.tailType == 'vehicle' and rope.tailEntity
     if eA and eB and DoesEntityExist(eA) and DoesEntityExist(eB) and weMove(eA) ~= weMove(eB)
         and (isAircraft(eA) or isAircraft(eB)) then
-        twist = tonumber(Config.Keep and Config.Keep.AircraftTwist) or 1.0
+        twist = tuning().aircraftTwist
     end
     rope.twist, rope.twistFrame = twist, Rope.Frame
     return twist
@@ -375,17 +426,17 @@ local function push(rope, which, entity, isVehicle, wx, wy, wz, whole)
         local k = 1.0 / IMPULSE_FELT
         wx, wy, wz = wx * k, wy * k, wz * k
     end
-    local cpl = Config.Coupling
+    local t = tuning()
     -- A car on its wheels keeps only GroundLift of an upward pull (it never lifts the wrong wheels), unless the rope
     -- is steep
     if isVehicle and wz > 0 then
         local len = math.sqrt(wx * wx + wy * wy + wz * wz)
-        if len > 0 and wz / len < (cpl.SteepRope or 0.7) and IsVehicleOnAllWheels(entity) then
-            wz = wz * (cpl.GroundLift or 0.15)
+        if len > 0 and wz / len < t.steepRope and IsVehicleOnAllWheels(entity) then
+            wz = wz * t.groundLift
         end
     end
     -- A towed car nobody drives rolls: its handbrake is let off, again every HANDBRAKE_AGAIN_MS at most
-    if isVehicle and cpl.FreeRolling ~= false then
+    if isVehicle and t.freeRolling then
         local now = Rope.Now()
         local at = handbrakeOff[entity]
         if not at or now - at >= HANDBRAKE_AGAIN_MS or now < at then
@@ -429,43 +480,51 @@ end
 --- The rope's pull at this stretch (m), as the acceleration it gives a BaseMass car: up to ElasticPull over the first
 --- ElasticStretch of its length, then climbing by StiffPull × (metres past it)^StiffCurve without limit.
 function Rope.ElasticPull(stretch, naturalLength)
-    local cpl = Config.Coupling
-    local give = math.max(naturalLength * (cpl.ElasticStretch or 0.15), 0.01)
-    local pull = cpl.ElasticPull or 5.0
+    local t = tuning()
+    local give = math.max(naturalLength * t.elasticStretch, 0.01)
+    local pull = t.elasticPull
     if stretch <= give then
-        return pull * (stretch / give) ^ (cpl.ElasticCurve or 1.0)
+        return pull * (stretch / give) ^ t.elasticCurve
     end
-    return pull + (cpl.StiffPull or 24.0) * (stretch - give) ^ (cpl.StiffCurve or 1.0)
+    return pull + t.stiffPull * (stretch - give) ^ t.stiffCurve
+end
+
+--- No pull on this end this step: its smoothed pull eases off.
+local function noForce(rope, which, r)
+    local K = KEY[which]
+    rope[K.SmoothedForce] = (rope[K.SmoothedForce] or 0) * Rope.KeptOver(0.75, r)
+    rope[K.PullN] = 0.0
+    if which == 'origin' then rope.debugOriginForce = 0 else rope.debugTailForce = 0 end
+end
+
+--- The most a thing may be pulled with (m/s²): VehicleMaxAcceleration for a vehicle, PropMaxAcceleration for a prop.
+local function mostFor(t, vehicle)
+    return vehicle and t.vehicleMaxAccel or t.propMaxAccel
 end
 
 -- The pull on what an end is tied to: past its length the rope pulls (Rope.ElasticPull) with one tension on both
 -- ends, damped and smoothed, as this step's change in speed. Rope.ApplyRopeLimit does the backstop and the pull back.
 local function ApplyAnchorCoupling(rope, which, dt)
-    local cpl = Config.Coupling
-    if not cpl or not cpl.Enabled then return end
+    local t = tuning()
+    if not t.enabled then return end
     local r = Rope.StepScale(dt)
-
-    local smoothKey = which .. 'SmoothedForce'
-    local function noForce()
-        rope[smoothKey] = (rope[smoothKey] or 0) * Rope.KeptOver(0.75, r)
-        rope[which .. 'PullN'] = 0.0
-        if which == 'origin' then rope.debugOriginForce = 0 else rope.debugTailForce = 0 end
-    end
+    local K = KEY[which]
 
     local entity, mass, isVehicle = bodyOf(rope, which)
-    if not entity then return noForce() end
+    if not entity then return noForce(rope, which, r) end
     ---@cast mass -nil -- bodyOf answers a mass with every entity
 
     -- Just tied: no pull until the rope settles
-    if not graceOver(rope, which, Rope.Now()) then return noForce() end
+    if not graceOver(rope, which, Rope.Now()) then return noForce(rope, which, r) end
 
     -- A rope only carries a load between two held ends
     local nodes = rope.nodes
     local nodeCount = #nodes
-    if not nodes[1].pinned or not nodes[nodeCount].pinned then return noForce() end
+    if not nodes[1].pinned or not nodes[nodeCount].pinned then return noForce(rope, which, r) end
     local here = which == 'origin' and nodes[1].position or nodes[nodeCount].position
     local seenThere = which == 'origin' and nodes[nodeCount].position or nodes[1].position
     local otherEnd = which == 'origin' and 'tail' or 'origin'
+    local otherType = rope[KEY[otherEnd].Type]
     -- Another game's end: where it is by now (pullPoint), and on the end this game moves, the line halfway between
     -- what the two games see (sharedSpan)
     local there = pullPoint(rope, otherEnd, seenThere)
@@ -477,12 +536,12 @@ local function ApplyAnchorCoupling(rope, which, dt)
         span = sharedSpan(rope, which, span, dt)
     end
     local endpointDist = pathLength or #span
-    if endpointDist < 0.001 then return noForce() end
+    if endpointDist < 0.001 then return noForce(rope, which, r) end
     local dir = pathDir or span / endpointDist
 
     local naturalLength = (nodeCount - 1) * linkOf(rope)
     local stretch = endpointDist - naturalLength
-    if stretch <= 0 then return noForce() end
+    if stretch <= 0 then return noForce(rope, which, r) end
 
     -- Where the other end has been (is it still?), every step it is taut
     if otherEntity then trackStill(rope, otherEnd, seenThere) end
@@ -490,8 +549,8 @@ local function ApplyAnchorCoupling(rope, which, dt)
     -- Two games: a strap, nothing given back once the two close faster than SplitRelease (judged by their speeds)
     if otherEntity and not weMove(otherEntity) then
         local rel = GetEntityVelocity(otherEntity) - GetEntityVelocity(entity)
-        local release = Config.Keep and tonumber(Config.Keep.SplitRelease) or 0.5
-        if rel.x * dir.x + rel.y * dir.y + rel.z * dir.z < -release then return noForce() end
+        local release = t.splitRelease
+        if rel.x * dir.x + rel.y * dir.y + rel.z * dir.z < -release then return noForce(rope, which, r) end
     end
 
     -- The pull on a BaseMass car at this stretch, damped fully as the ends close and a little as they open, at most
@@ -501,15 +560,15 @@ local function ApplyAnchorCoupling(rope, which, dt)
     -- Springing back it returns Rebound of the easy stretch's pull and StiffRebound of the rest, so it doesn't fling
     -- the car back
     if rate < -0.05 then
-        local easy = math.min(spring, cpl.ElasticPull or 5.0)
-        local past = math.max(math.min(spring, cpl.MaxAcceleration or 20.0) - easy, 0.0)
-        spring = easy * (cpl.Rebound or 0.6) + past * (cpl.StiffRebound or 0.15)
+        local easy = math.min(spring, t.elasticPull)
+        local past = math.max(math.min(spring, t.maxAccel) - easy, 0.0)
+        spring = easy * t.rebound + past * t.stiffRebound
     end
-    local damping = cpl.Damping or 0.7
-    if rate > 0 then damping = damping * (cpl.YankAbsorb or 0.25) end
-    local base = math.min(spring + rate * damping, spring * (cpl.MaxDampingBoost or 1.5))
-    if base <= 0 then return noForce() end
-    local tension = base * (cpl.BaseMass or 1500.0)   -- newtons
+    local damping = t.damping
+    if rate > 0 then damping = damping * t.yankAbsorb end
+    local base = math.min(spring + rate * damping, spring * t.maxDampingBoost)
+    if base <= 0 then return noForce(rope, which, r) end
+    local tension = base * t.baseMass   -- newtons
 
     -- One tension on both ends (Newton)
     local closing = rate < -0.05
@@ -521,35 +580,32 @@ local function ApplyAnchorCoupling(rope, which, dt)
 
     -- The ceiling: MaxAcceleration on the lighter of the two moving things, never less than a BaseMass car's worth
     local ref = otherKg and math.min(kg, otherKg) or kg
-    local ceiling = (cpl.MaxAcceleration or 20.0) * math.max(cpl.BaseMass or 1500.0, ref)
-    -- Each thing's own most: PropMaxAcceleration for a prop, VehicleMaxAcceleration for a vehicle
-    local function mostFor(vehicle)
-        return vehicle and (cpl.VehicleMaxAcceleration or 60.0) or (cpl.PropMaxAcceleration or 20.0)
-    end
-    ceiling = math.min(ceiling, mostFor(isVehicle) * kg)
-    if otherKg then ceiling = math.min(ceiling, mostFor(otherIsVehicle) * otherKg) end
+    local ceiling = t.maxAccel * math.max(t.baseMass, ref)
+    -- Each thing's own most (mostFor)
+    ceiling = math.min(ceiling, mostFor(t, isVehicle) * kg)
+    if otherKg then ceiling = math.min(ceiling, mostFor(t, otherIsVehicle) * otherKg) end
     -- A player holding the other end pulls no harder than HandPull
-    if rope[otherEnd .. 'Type'] == 'held' then ceiling = math.min(ceiling, (cpl.HandPull or 2.0) * kg) end
+    if otherType == 'held' then ceiling = math.min(ceiling, t.handPull * kg) end
     -- Springing back, the ceiling scales by Rebound too
-    if closing then ceiling = ceiling * (cpl.Rebound or 0.6) end
+    if closing then ceiling = ceiling * t.rebound end
     -- The ceiling limits net acceleration: other ropes pulling the other way add to what this one may pull
-    if rope[otherEnd .. 'Type'] ~= 'held' then ceiling = ceiling + pullAgainst(rope, entity, dir) end
+    if otherType ~= 'held' then ceiling = ceiling + pullAgainst(rope, entity, dir) end
     tension = math.min(tension, ceiling)
     local accel = tension / kg
     -- For /ropedebug (ApplyEndPhysics zeroes it before both ends)
     rope.debugTension = math.max(rope.debugTension or 0, tension)
 
     -- Quick to rise, gentle to fall (a share of the gap closed each 1/60 s)
-    local prev = rope[smoothKey] or 0
-    local smoothing = accel > prev and (cpl.ForceRise or 0.5) or (cpl.ForceFall or 0.3)
+    local prev = rope[K.SmoothedForce] or 0
+    local smoothing = accel > prev and t.forceRise or t.forceFall
     smoothing = 1.0 - Rope.KeptOver(1.0 - smoothing, r)
     local smoothed = prev + (accel - prev) * smoothing
-    rope[smoothKey] = smoothed
+    rope[K.SmoothedForce] = smoothed
     -- What this end is pulled with, and which way (read by heldByOthers)
-    rope[which .. 'PullN'], rope[which .. 'PullDir'] = smoothed * kg, dir
+    rope[K.PullN], rope[K.PullDir] = smoothed * kg, dir
     if which == 'origin' then rope.debugOriginForce = smoothed else rope.debugTailForce = smoothed end
     -- Too little to bother with (judged on the force, so both ends stop at the same point)
-    if smoothed * kg < 0.05 * (cpl.BaseMass or 1500.0) then return end
+    if smoothed * kg < 0.05 * t.baseMass then return end
 
     -- Only the game in charge of it moves it, by a·dt
     if not weMove(entity) then return end
@@ -565,13 +621,107 @@ end
 
 --- A car whose driver has the throttle on away from the rope (`away`: the way out from the other end).
 local function drivenAway(rope, which, away)
-    if rope[which .. 'Type'] ~= 'vehicle' then return false end
-    local entity = rope[which .. 'Entity']
+    local K = KEY[which]
+    if rope[K.Type] ~= 'vehicle' then return false end
+    local entity = rope[K.Entity]
     if not entity or not DoesEntityExist(entity) or GetPedInVehicleSeat(entity, -1) == 0 then return false end
     local throttle = GetVehicleThrottleOffset(entity) or 0.0
     if math.abs(throttle) < 0.1 then return false end
     local fwd = GetEntityForwardVector(entity)
     return throttle * (fwd.x * away.x + fwd.y * away.y + fwd.z * away.z) > 0.05
+end
+
+-- This frame's ends for the length limit, in one reused table. For A (the origin) and B (the tail): e what it is tied
+-- to, veh a vehicle, v its speed, n the way it is drawn in, inv 1 / its mass, held by other ropes.
+local lim = {}
+local ZERO = vector3(0.0, 0.0, 0.0)
+
+--- Hand `dv` m/s along `n` to what an end is tied to, if this game moves it: a car pushed; a prop's speed topped up,
+--- so it slides upright.
+local function draw(rope, which, e, veh, v, n, dv)
+    if dv <= 0.0 or not weMove(e) then return end
+    if veh then push(rope, which, e, true, n.x * dv, n.y * dv, n.z * dv)
+    else SetEntityVelocity(e, v.x + n.x * dv, v.y + n.y * dv, v.z + n.z * dv) end
+end
+
+--- Takes `need` m/s out of the ends' opening, shared by mass; each game moves only what it is in charge of.
+local function together(rope, need, invOrigin, invTail)
+    local share = need / (invOrigin + invTail)
+    local eA, eB = lim.eA, lim.eB
+    if eA and invOrigin > 0.0 and weMove(eA) then
+        local dv, n = share * invOrigin, lim.nA
+        push(rope, 'origin', eA, lim.vehA, n.x * dv, n.y * dv, n.z * dv)
+    end
+    if eB and invTail > 0.0 and weMove(eB) then
+        local dv, n = share * invTail, lim.nB
+        push(rope, 'tail', eB, lim.vehB, n.x * dv, n.y * dv, n.z * dv)
+    end
+end
+
+--- A hard length (opts.maxStretch, a pump's hose) passed: one pull, at most BackstopPull on a BaseMass car, draws both
+--- ends together by mass; at HardCeiling times maxStretch a prop on it is dragged along. A car driving away from an
+--- anchor is never held (the pump tears away instead); an end other ropes hold back takes none of it. Answers whether
+--- it pulled.
+local function holdHardLength(rope, t, d, naturalLength, hard, opening, dt)
+    local L = lim
+    local okA = L.eA ~= nil and not L.heldA
+    local okB = L.eB ~= nil and not L.heldB
+    if okA and L.vehA and not okB and drivenAway(rope, 'origin', -L.nA) then okA = false end
+    if okB and L.vehB and not okA and drivenAway(rope, 'tail', -L.nB) then okB = false end
+    if not (okA or okB) then return false end
+    -- Closes back inside the length at up to HardCatchUp m/s faster, from the ends' speeds each frame (never
+    -- accumulated, or a prop far past the length is thrown at the car)
+    local catchUp = math.min((d - naturalLength * (1.0 + hard)) * 5.0, t.hardCatchUp)
+    local close = math.max(opening + catchUp, 0.0)
+    local wA, wB = okA and L.invA or 0.0, okB and L.invB or 0.0
+    -- The impulse that closes it this frame (kg m/s), at most the hose's strongest pull for this frame
+    local jFull = close / (wA + wB)
+    local j = math.min(jFull, t.backstopPull * t.baseMass * dt)
+    local dvA, dvB = j * wA, j * wB
+    -- At the ceiling a prop on it makes up what the pull could not (dragged whatever it weighs); with no prop on it,
+    -- the pull has no limit
+    local ceiling = naturalLength * (1.0 + hard * t.hardCeiling)
+    if j < jFull and d >= ceiling then
+        local short = (jFull - j) * (wA + wB)
+        local propA, propB = okA and not L.vehA, okB and not L.vehB
+        if propA and not propB then dvA = dvA + short
+        elseif propB and not propA then dvB = dvB + short
+        else dvA, dvB = jFull * wA, jFull * wB end
+    end
+    if okA then draw(rope, 'origin', L.eA, L.vehA, L.vA, L.nA, dvA) end
+    if okB then draw(rope, 'tail', L.eB, L.vehB, L.vB, L.nB, dvB) end
+    rope.debugLimitDv = dvA + dvB
+    return true
+end
+
+--- The pull back: not while opening, while a driver pulls away, while both travel together, or between two games.
+--- `returning`: its speed so far.
+local function pullBack(rope, t, d, naturalLength, opening, returning, dt)
+    local L = lim
+    if not t.pullBack or opening > 0.1 then return end
+    if L.eA and L.eB and weMove(L.eA) ~= weMove(L.eB) then return end
+    if drivenAway(rope, 'origin', -L.nA) or drivenAway(rope, 'tail', -L.nB) then return end
+    local returnSpeed = t.returnSpeed
+    if math.max(#L.vA, #L.vB) > returnSpeed + 1.5 then return end
+    -- Never pushes something other ropes hold, or a stuck prop; a still car is pushed (GTA holds it on its brakes)
+    local inO, inT = L.heldA and 0.0 or L.invA, L.heldB and 0.0 or L.invB
+    if inO > 0.0 and inT > 0.0 then
+        local stuckA = rope.originType == 'object' and isStill(rope, 'origin')
+        local stuckB = rope.tailType == 'object' and isStill(rope, 'tail')
+        if stuckA ~= stuckB then
+            if stuckA then inO = 0.0 else inT = 0.0 end
+        end
+    end
+    if inO + inT <= 0.0 then return end
+    local target = math.min(returnSpeed, t.returnRate * (d - naturalLength))
+    -- Speed builds at ReturnAccel from the current closing speed, so against GTA's brakes the push grows until it wins
+    local closingNow = -opening
+    local cmd = math.min(target, math.max(returning or 0.0, closingNow) + t.returnAccel * dt)
+    rope.returnCmd, rope.returnAt = cmd, Rope.Now()
+    local need = math.min(cmd - closingNow, t.returnPull * dt)
+    if need <= 0.0 then return end
+    rope.debugReturnDv = need
+    together(rope, need, inO, inT)
 end
 
 function Rope.ApplyRopeLimit(rope, frameDt)
@@ -582,8 +732,8 @@ function Rope.ApplyRopeLimit(rope, frameDt)
         rope.debugLimitDv, rope.debugReturnDv = 0, 0
         return
     end
-    local cpl = Config.Coupling
-    if not cpl or not cpl.Enabled then return end
+    local t = tuning()
+    if not t.enabled then return end
     rope.debugLimitDv, rope.debugReturnDv = 0, 0
     -- The pull back's speed so far: kept over a frame or two off, started afresh after longer
     local returning = rope.returnCmd and Rope.Now() - (rope.returnAt or 0) < 300 and rope.returnCmd or nil
@@ -621,58 +771,22 @@ function Rope.ApplyRopeLimit(rope, frameDt)
     if d <= naturalLength then return end
     local invA = eA and 1.0 / math.max(mA --[[@as number]], 50.0) or 0.0
     local invB = eB and 1.0 / math.max(mB --[[@as number]], 50.0) or 0.0
-    local zero = vector3(0.0, 0.0, 0.0)
-    local vA = eA and GetEntityVelocity(eA) or zero
-    local vB = eB and GetEntityVelocity(eB) or zero
+    local vA = eA and GetEntityVelocity(eA) or ZERO
+    local vB = eB and GetEntityVelocity(eB) or ZERO
     -- How fast it is getting longer: each end moving away from the way it is drawn in
     local opening = -(vA.x * nA.x + vA.y * nA.y + vA.z * nA.z) - (vB.x * nB.x + vB.y * nB.y + vB.z * nB.z)
     local dt = math.min(math.max(frameDt or REF_DT, 0.001), 0.1)
-
-    -- Two bodies, one held by other ropes (or still) and the other not: it all goes to the one that moves
     local heldA, heldB = eA and heldByOthers(rope, 'origin'), eB and heldByOthers(rope, 'tail')
+    local L = lim
+    L.eA, L.vehA, L.vA, L.nA, L.invA, L.heldA = eA, vehA, vA, nA, invA, heldA
+    L.eB, L.vehB, L.vB, L.nB, L.invB, L.heldB = eB, vehB, vB, nB, invB, heldB
 
-    -- A hard length (opts.maxStretch, a pump's hose): past it one pull, at most BackstopPull on a BaseMass car, draws
-    -- both ends together by mass; at HardCeiling times maxStretch a prop on it is dragged along. A car driving away
-    -- from an anchor is never held (the pump tears away instead); an end other ropes hold back takes none of it.
     local hard = rope.opts and tonumber(rope.opts.maxStretch)
-    if hard and d > naturalLength * (1.0 + hard) then
-        local okA = eA ~= nil and not heldA
-        local okB = eB ~= nil and not heldB
-        if okA and vehA and not okB and drivenAway(rope, 'origin', -nA) then okA = false end
-        if okB and vehB and not okA and drivenAway(rope, 'tail', -nB) then okB = false end
-        if okA or okB then
-            -- Closes back inside the length at up to HardCatchUp m/s faster, from the ends' speeds each frame (never
-            -- accumulated, or a prop far past the length is thrown at the car)
-            local catchUp = math.min((d - naturalLength * (1.0 + hard)) * 5.0, cpl.HardCatchUp or 2.0)
-            local close = math.max(opening + catchUp, 0.0)
-            local wA, wB = okA and invA or 0.0, okB and invB or 0.0
-            -- The impulse that closes it this frame (kg m/s), at most the hose's strongest pull for this frame
-            local jFull = close / (wA + wB)
-            local j = math.min(jFull, (cpl.BackstopPull or 40.0) * (cpl.BaseMass or 1500.0) * dt)
-            local dvA, dvB = j * wA, j * wB
-            -- At the ceiling a prop on it makes up what the pull could not (dragged whatever it weighs); with no
-            -- prop on it, the pull has no limit
-            local ceiling = naturalLength * (1.0 + hard * math.max(1.0, tonumber(cpl.HardCeiling) or 2.0))
-            if j < jFull and d >= ceiling then
-                local short = (jFull - j) * (wA + wB)
-                local propA, propB = okA and not vehA, okB and not vehB
-                if propA and not propB then dvA = dvA + short
-                elseif propB and not propA then dvB = dvB + short
-                else dvA, dvB = jFull * wA, jFull * wB end
-            end
-            -- A car pushed; a prop's speed topped up, so it slides upright
-            local function draw(e, which, veh, v, n, dv)
-                if dv <= 0.0 or not weMove(e) then return end
-                if veh then push(rope, which, e, true, n.x * dv, n.y * dv, n.z * dv)
-                else SetEntityVelocity(e, v.x + n.x * dv, v.y + n.y * dv, v.z + n.z * dv) end
-            end
-            if okA then draw(eA, 'origin', vehA, vA, nA, dvA) end
-            if okB then draw(eB, 'tail', vehB, vB, nB, dvB) end
-            rope.debugLimitDv = dvA + dvB
-            return
-        end
+    if hard and d > naturalLength * (1.0 + hard) and holdHardLength(rope, t, d, naturalLength, hard, opening, dt) then
+        return
     end
-    local massA, massB = invA, invB
+
+    -- Two bodies, one held by other ropes (or still) and the other not: the backstop all goes to the one that moves
     if eA and eB then
         if heldA ~= heldB then
             if heldA then invA = 0.0 else invB = 0.0 end
@@ -684,55 +798,17 @@ function Rope.ApplyRopeLimit(rope, frameDt)
         end
     end
 
-    -- Takes `need` m/s out of the ends' opening, shared by mass; each game moves only what it is in charge of
-    local function together(need, invOrigin, invTail)
-        local share = need / (invOrigin + invTail)
-        if eA and invOrigin > 0.0 and weMove(eA) then
-            local dv = share * invOrigin
-            push(rope, 'origin', eA, vehA, nA.x * dv, nA.y * dv, nA.z * dv)
-        end
-        if eB and invTail > 0.0 and weMove(eB) then
-            local dv = share * invTail
-            push(rope, 'tail', eB, vehB, nB.x * dv, nB.y * dv, nB.z * dv)
-        end
-    end
-
     -- The backstop: remove the opening speed, at most BackstopPull, ramping in over BackstopRamp metres, at least 0.5
     -- past the easy give. It only resists; drawing back is the pull back's job.
-    local beyond = math.max(cpl.MaxStretch or 1.0, (cpl.ElasticStretch or 0.15) + 0.5)
-    local limit = naturalLength * (1.0 + beyond)
+    local limit = naturalLength * (1.0 + t.beyond)
     if d > limit and opening > 0.0 and invA + invB > 0.0 then
-        local ramp = math.min((d - limit) / math.max(cpl.BackstopRamp or 0.5, 0.01), 1.0)
-        local need = math.min(opening, (cpl.BackstopPull or 40.0) * ramp * dt)
+        local ramp = math.min((d - limit) / t.backstopRamp, 1.0)
+        local need = math.min(opening, t.backstopPull * ramp * dt)
         rope.debugLimitDv = need
-        return together(need, invA, invB)
+        return together(rope, need, invA, invB)
     end
 
-    -- The pull back: not while opening, while a driver pulls away, while both travel together, or between two games
-    if cpl.PullBack == false or opening > 0.1 then return end
-    if eA and eB and weMove(eA) ~= weMove(eB) then return end
-    if drivenAway(rope, 'origin', -nA) or drivenAway(rope, 'tail', -nB) then return end
-    local returnSpeed = cpl.ReturnSpeed or 3.0
-    if math.max(#vA, #vB) > returnSpeed + 1.5 then return end
-    -- Never pushes something other ropes hold, or a stuck prop; a still car is pushed (GTA holds it on its brakes)
-    local inO, inT = heldA and 0.0 or massA, heldB and 0.0 or massB
-    if inO > 0.0 and inT > 0.0 then
-        local stuckA = rope.originType == 'object' and isStill(rope, 'origin')
-        local stuckB = rope.tailType == 'object' and isStill(rope, 'tail')
-        if stuckA ~= stuckB then
-            if stuckA then inO = 0.0 else inT = 0.0 end
-        end
-    end
-    if inO + inT <= 0.0 then return end
-    local target = math.min(returnSpeed, (cpl.ReturnRate or 1.0) * (d - naturalLength))
-    -- Speed builds at ReturnAccel from the current closing speed, so against GTA's brakes the push grows until it wins
-    local closingNow = -opening
-    local cmd = math.min(target, math.max(returning or 0.0, closingNow) + (cpl.ReturnAccel or 6.0) * dt)
-    rope.returnCmd, rope.returnAt = cmd, Rope.Now()
-    local need = math.min(cmd - closingNow, (cpl.ReturnPull or 30.0) * dt)
-    if need <= 0.0 then return end
-    rope.debugReturnDv = need
-    together(need, inO, inT)
+    return pullBack(rope, t, d, naturalLength, opening, returning, dt)
 end
 
 -- Pins each end to whatever holds it; with withCoupling, also pulls what it is tied to (over this step's `dt`).

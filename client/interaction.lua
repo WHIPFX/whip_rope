@@ -7,8 +7,8 @@
 local DebugPrint = Rope.Util.DebugPrint
 local Notify = Rope.Util.Notify
 
--- An end's fields on a rope, after its 'origin' / 'tail' prefix
-local END_FIELDS = { 'HeldBy', 'Position', 'Entity', 'NetId', 'Offset', 'Edge', 'Mass', 'GivenMass', 'WorldPos',
+-- What an end is (cleared and set again whenever it changes), after its 'origin' / 'tail' prefix
+local END_STATE = { 'HeldBy', 'Position', 'Entity', 'NetId', 'Offset', 'Edge', 'Mass', 'GivenMass', 'WorldPos',
                      'ObjectModel', 'Point', 'LocalTo', 'MissingSince', 'Still', 'Tied' }
 
 local function v3(t)
@@ -156,7 +156,7 @@ end
 ---   | { type = 'vehicle', netId = 0, model, worldPos, offset, point, localTo } (a car only localTo's game has)
 function Rope.ApplyEnd(rope, which, e)
     if sameEnd(rope, which, e) then return end
-    for _, f in ipairs(END_FIELDS) do rope[which .. f] = nil end
+    for _, f in ipairs(END_STATE) do rope[which .. f] = nil end
     rope[which .. 'ObjectActivated'] = false
 
     local endType = type(e) == 'table' and e.type or 'free'

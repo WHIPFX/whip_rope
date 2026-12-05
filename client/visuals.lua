@@ -20,9 +20,17 @@ local FALLBACK = { gtawhip = 'gta', gta = 'segments', poly = 'segments', segment
 
 local lookGeneration = 0      -- bumped on every change of look; a rope still loading the old one tries again
 
---- The rope pieces' model: with shadows, or the cheaper one without.
-function Rope.SegmentModel()
-    if Config.Visuals.SegmentShadows == false then return Config.Visuals.SegmentModelNoShadow end
+--- The model of a rope's pieces: its resource's own look once loaded (`rope` given), else the usual; with shadows, or
+--- the cheaper one without when Visuals.SegmentShadows is off.
+function Rope.SegmentModel(rope)
+    local noShadow = Config.Visuals.SegmentShadows == false
+    local look = rope and rope.opts and rope.opts.look
+    if look then
+        local own = look.model
+        if noShadow and look.modelNoShadow then own = look.modelNoShadow end
+        if own and HasModelLoaded(own) then return own end
+    end
+    if noShadow then return Config.Visuals.SegmentModelNoShadow end
     return Config.Visuals.SegmentModel
 end
 
@@ -189,10 +197,7 @@ function Rope.CreateRopeVisuals(rope, style)
     if style == 'segments' then
         local points = RopePoints(rope)
         -- A resource's rope in its own pieces; the usual ones when those will not load
-        local model = Rope.SegmentModel()
-        local own = Rope.OwnLookModel(rope)
-        if own and HasModelLoaded(own) then model = own end
-        Rope.Mesh.Create(rope, #points, model)
+        Rope.Mesh.Create(rope, #points, Rope.SegmentModel(rope))
         Rope.Mesh.Update(rope, points)
     elseif style == 'gta' then
         if not Rope.Mesh.CreateGta(rope, Rope.GtaRopeType()) then return false end

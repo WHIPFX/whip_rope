@@ -18,14 +18,6 @@ function Rope.LoadOwnLook(rope)
     end
 end
 
---- The model of a rope's own pieces (the no-shadow one when Visuals.SegmentShadows is off), or nil.
-function Rope.OwnLookModel(rope)
-    local look = rope.opts and rope.opts.look
-    if not look then return nil end
-    if Config.Visuals.SegmentShadows == false and look.modelNoShadow then return look.modelNoShadow end
-    return look.model
-end
-
 --- For a rope with `heldAt`: the held end on the prop of that model in `heldBy`'s hand, at its offset, or nil (the
 --- hand is used). The prop found is kept on the rope while it is still on that player.
 function Rope.HeldPropEnd(rope, heldBy)

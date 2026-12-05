@@ -120,8 +120,14 @@ end
 -- The rig: made, kept each frame, taken down
 -- ============================================
 
+--- Two frames on: is `rig` still this body's (not let go meanwhile, the body still there)?
+local function stillOurs(cloneData, rig, ped)
+    Wait(0); Wait(0)
+    return cloneData.rig == rig and DoesEntityExist(ped)
+end
+
 --- Hang the stand-in `cloneData.ped` from `nodePos` on `rope`. Waits a few frames: from a thread. Returns the rig
---- (kept on cloneData.rig), or nil and why.
+--- (kept on cloneData.rig), or false and why.
 function Rope.HangRig.start(cloneData, rope, nodePos)
     local ped = cloneData.ped
     if not DoesEntityExist(ped) then return false, 'no stand-in' end
@@ -141,8 +147,7 @@ function Rope.HangRig.start(cloneData, rope, nodePos)
     SetEntityCollision(ped, true, true)   -- a ragdoll needs its body (the animation's stand-in has none)
     SetPedCanRagdoll(ped, true)
     SetPedToRagdoll(ped, KEEP_MS, KEEP_MS, rig.task, false, false, false)
-    Wait(0); Wait(0)
-    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return false, 'gone while it was made' end
+    if not stillOurs(cloneData, rig, ped) then return false, 'gone while it was made' end
 
     rig.bone = boneOf(ped)
     local locked = rig.hand == 'locked'
@@ -154,8 +159,7 @@ function Rope.HangRig.start(cloneData, rope, nodePos)
     rig.locked = locked
     tie(rig, locked)
     rig.settleFrom = GetGameTimer()
-    Wait(0); Wait(0)
-    if cloneData.rig ~= rig or not DoesEntityExist(ped) then return false, 'gone while it was made' end
+    if not stillOurs(cloneData, rig, ped) then return false, 'gone while it was made' end
 
     -- The hand must be at the node (a tie that missed pulls the body to 0, 0, 0)
     if #(GetPedBoneCoords(ped, R_HAND, 0.0, 0.0, 0.0) - GetEntityCoords(anchor)) > TIE_MISS then

@@ -136,10 +136,7 @@ end
 
 -- /ropebench [ropes] [seconds], developer mode only
 RegisterCommand('ropebench', function(_, args)
-    if Whip.core:HasDevTools() ~= true then
-        Rope.Util.Notify('That command needs developer mode on (/w)', 'error')
-        return
-    end
+    if not Rope.DevAllowed() then return end
     if not Rope.Bench.Run(args[1], args[2]) then
         Rope.Util.Notify('The rope bench is already running', 'error')
         return

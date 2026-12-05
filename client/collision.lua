@@ -539,6 +539,7 @@ end
 -- and the car were then.
 local function pushOffCars(nodes, near, dt, r, friction)
     local kept = Rope.KeptOver
+    local slowKept, midKept = kept(0.3, r), kept(0.5, r)   -- (a near-still node's friction)
     local still = CAR_STILL * dt
     local gStep = Config.Physics.Gravity * (dt * dt)
     local reuse = math.max(1, math.floor(CAR_REUSE_STEPS / r + 0.5))
@@ -614,9 +615,9 @@ local function pushOffCars(nodes, near, dt, r, friction)
                             local speed = #v
                             local f = friction
                             if speed < 0.05 * r then
-                                f = kept(0.3, r)
+                                f = slowKept
                             elseif speed < 0.1 * r then
-                                f = kept(0.5, r)
+                                f = midKept
                             end
                             node.position = pos
                             node.previousPosition = pos - v * f
@@ -640,172 +641,124 @@ local function ignoreNear(anchors, pos)
     return best
 end
 
--- The frictions kept for a step of this length, worked out again only when the length or the setting changes
-local frictionFor = { r = -1, ground = -1, groundKept = 1.0, wallKept = 1.0 }
-
-function Rope.ApplyWorldCollision(rope, dt)
-    local cfg = Config.WorldCollision
-    -- This step in 1/60 s steps: the speeds below (moves in a 1/60 s step) are scaled by it
-    local r = Rope.StepScale(dt)
-    local kept = Rope.KeptOver
-
-    -- A resource's rope may probe its own way (opts.collide: every Nth node, cars or not, props or not: a pump's hose)
-    local own = rope.opts and rope.opts.collide
-    local checkSpacing = own and own.spacing or cfg.CheckSpacing or 2
-    local vehicles = looksAtCars(rope)
-    local flags = Rope.WorldFlags(rope)
-    local groundOffset = cfg.GroundOffset or 0.05
-    local ff = frictionFor
-    local gf = cfg.GroundFriction or 0.7
-    if ff.r ~= r or ff.ground ~= gf then
-        ff.r, ff.ground, ff.groundKept, ff.wallKept = r, gf, kept(gf, r), kept(0.5, r)
-    end
-    local groundFriction = ff.groundKept
-    local wallOffset = cfg.WallOffset or 0.06
-    local wallFriction = ff.wallKept
-    -- What this rope's probes look through (rope.probeIgnore = { [entity] = true }): the invisible anchors bodies hang
-    -- from, which would read as ground. A probe looks through one entity, so each node takes the nearest (IGNORE_NEAR).
+--- What this rope's probes look through (rope.probeIgnore = { [entity] = true }): the invisible anchors bodies hang
+--- from, which would read as ground. A probe looks through one entity, so each node takes the nearest (ignoreNear).
+local function probeAnchors(rope)
+    if not rope.probeIgnore then return nil end
     local anchors = nil
-    if rope.probeIgnore then
-        for e in pairs(rope.probeIgnore) do
-            if DoesEntityExist(e) then
-                anchors = anchors or {}
-                anchors[#anchors + 1] = { e = e, at = GetEntityCoords(e) }
-            else
-                rope.probeIgnore[e] = nil
-            end
+    for e in pairs(rope.probeIgnore) do
+        if DoesEntityExist(e) then
+            anchors = anchors or {}
+            anchors[#anchors + 1] = { e = e, at = GetEntityCoords(e) }
+        else
+            rope.probeIgnore[e] = nil
         end
     end
-    local nodes = rope.nodes
+    return anchors
+end
+
+-- This step's world collision settings, in one reused table. The frictions kept for a step of this length are worked
+-- out again only when the length or the setting changes.
+local wc = { r = -1, ground = -1, groundKept = 1.0, halfKept = 1.0, slowKept = 1.0 }
+
+--- A node on the ground (the grid's, or a ray; always a ray beside an anchor this rope looks through): lifted out,
+--- its slide slowed by the ground's friction. Answers its move this step as it is now.
+local function onGround(node, velocity, ignore)
+    local pos = node.position
+    local groundHit, hitZ
+    if wc.grid and ignore == 0 then
+        groundHit, hitZ = gridGround(pos.x, pos.y, pos.z, wc.flags, wc.now)
+    else
+        groundHit, hitZ = groundUnder(node, pos.x, pos.y, pos.z, wc.flags, ignore, wc.r)
+    end
+    if not groundHit then return velocity end
+    local groundZ = hitZ + wc.groundOffset
+    local penetration = groundZ - pos.z
+    if penetration > 0 then
+        node.position = vector3(pos.x, pos.y, groundZ)
+        if velocity.z < 0 then
+            velocity = vector3(velocity.x, velocity.y, 0)
+        end
+        local friction = wc.groundKept
+        velocity = vector3(velocity.x * friction, velocity.y * friction, velocity.z)
+        node.previousPosition = node.position - velocity
+    elseif penetration > -0.1 then
+        local r = wc.r
+        local hSpeed = math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
+        local friction = wc.groundKept
+        if hSpeed < 0.05 * r then
+            friction = wc.slowKept
+        elseif hSpeed < 0.1 * r then
+            friction = wc.halfKept
+        end
+        velocity = vector3(velocity.x * friction, velocity.y * friction, velocity.z)
+        node.previousPosition = node.position - velocity
+    end
+    return velocity
+end
+
+--- A node moving sideways against a wall: one ray the way it is going, from the height the ground left it at (not the
+--- old height, which would sink it again), and back off the wall along it.
+local function offWall(node, velocity, ignore)
+    local hSpeed = math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
+    if hSpeed < 0.005 * wc.r then return end
+    local pos = node.position
+    local flags, wallOffset = wc.flags, wc.wallOffset
+    local dirX, dirY = velocity.x / hSpeed, velocity.y / hSpeed
+    -- A clear last look still covers it while it goes on the same way at the same height, short of where a wall past
+    -- that look's reach could be within wallOffset; a wall in reach: a ray every step
+    local look = node.wallLook
+    local covered = false
+    if look and look.ignore == (ignore or 0) and look.flags == flags then
+        local ox, oy = pos.x - look.x, pos.y - look.y
+        local along = ox * look.dx + oy * look.dy
+        local across = ox * look.dy - oy * look.dx
+        covered = along >= 0.0 and along <= WALL_LOOK - wallOffset - WALL_MARGIN
+            and across < WALL_DRIFT and across > -WALL_DRIFT and math.abs(pos.z - look.z) < WALL_DRIFT
+            and dirX * look.dx + dirY * look.dy >= WALL_SAME_WAY
+    end
+    if covered then return end
+    local wallHit, wallHitPos = SyncProbe(
+        pos.x, pos.y, pos.z,
+        pos.x + dirX * WALL_LOOK, pos.y + dirY * WALL_LOOK, pos.z,
+        flags, ignore or 0)
+    if not wallHit then
+        look = look or {}
+        look.x, look.y, look.z, look.dx, look.dy = pos.x, pos.y, pos.z, dirX, dirY
+        look.ignore, look.flags = ignore or 0, flags
+        node.wallLook = look
+        return
+    end
+    node.wallLook = nil
+    local dx, dy = pos.x - wallHitPos.x, pos.y - wallHitPos.y
+    if math.sqrt(dx * dx + dy * dy) >= wallOffset then return end
+    -- Straight back along the ray
+    node.position = vector3(
+        wallHitPos.x - dirX * wallOffset,
+        wallHitPos.y - dirY * wallOffset,
+        pos.z)
+    local velIntoWall = velocity.x * dirX + velocity.y * dirY
+    if velIntoWall > 0 then
+        velocity = velocity - vector3(dirX * velIntoWall, dirY * velIntoWall, 0)
+        velocity = velocity * wc.halfKept
+    end
+    node.previousPosition = node.position - velocity
+end
+
+--- A loose neighbour's ground right beside `p` (a pinned end's reading is stale), or nil.
+local function groundBeside(other, p)
+    if other.pinned then return nil end
+    local g = other.ground
+    if not g or not g.hit then return nil end
+    local dx, dy = g.x - p.x, g.y - p.y
+    if dx * dx + dy * dy > 0.6 * 0.6 or math.abs(g.z - p.z) > 1.0 then return nil end
+    return g.z
+end
+
+--- The unchecked nodes in between: never below the lower of their neighbours' ground; one sagging well below both with
+--- no ground beside it to go by probes its own.
+local function betweenChecked(nodes, checkSpacing, anchors)
     local nodeCount = #nodes
-
-    -- Cars first: a node's move this step is still from where the last step left it (the ground's friction below
-    -- moves that start)
-    local near = vehicles and carsNear(nodes) or nil
-    if near then
-        pushOffCars(nodes, near, dt or REF_DT, r, groundFriction)
-        rope.nearCars = true
-    elseif rope.nearCars then
-        rope.nearCars = nil
-        for i = 1, nodeCount do nodes[i].onCar = nil end
-    end
-
-    -- The ground from the grid (Config.WorldCollision.Ground, the settings page) or by rays
-    local grid = cfg.Ground == 'grid'
-    local now = Rope.Now()
-    tidyGrid(now, grid)
-
-    for i = 1, nodeCount do
-        local node = nodes[i]
-        -- Every Nth node, and both ends (a loose end is the part most likely to hit something). On the grid every
-        -- node reads the ground (no ray to it); walls stay with the checked nodes.
-        local checked = i % checkSpacing == 0 or i == 1 or i == nodeCount
-        if not node.pinned and (checked or grid) then
-            local velocity = node.position - node.previousPosition
-
-            if #velocity >= 0.001 * r then
-                local pos = node.position
-
-                -- The ground: the grid's, or a ray (always a ray beside an anchor this rope looks through)
-                local ignore = ignoreNear(anchors, pos)
-                local groundHit, hitZ
-                if grid and ignore == 0 then
-                    groundHit, hitZ = gridGround(pos.x, pos.y, pos.z, flags, now)
-                else
-                    groundHit, hitZ = groundUnder(node, pos.x, pos.y, pos.z, flags, ignore, r)
-                end
-                if groundHit then
-                    local groundZ = hitZ + groundOffset
-                    local penetration = groundZ - pos.z
-
-                    if penetration > 0 then
-                        node.position = vector3(pos.x, pos.y, groundZ)
-                        if velocity.z < 0 then
-                            velocity = vector3(velocity.x, velocity.y, 0)
-                        end
-                        velocity = vector3(velocity.x * groundFriction, velocity.y * groundFriction, velocity.z)
-                        node.previousPosition = node.position - velocity
-                    elseif penetration > -0.1 then
-                        local hSpeed = math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
-                        local friction = groundFriction
-                        if hSpeed < 0.05 * r then
-                            friction = kept(0.3, r)
-                        elseif hSpeed < 0.1 * r then
-                            friction = kept(0.5, r)
-                        end
-                        velocity = vector3(velocity.x * friction, velocity.y * friction, velocity.z)
-                        node.previousPosition = node.position - velocity
-                    end
-                end
-
-                -- Walls, only while it moves sideways: one ray the way it is going, from the height the
-                -- ground check left it at (not the old height, which would sink it again).
-                local hSpeed = math.sqrt(velocity.x * velocity.x + velocity.y * velocity.y)
-                if checked and hSpeed >= 0.005 * r then
-                    pos = node.position
-                    local dirX, dirY = velocity.x / hSpeed, velocity.y / hSpeed
-                    -- A clear last look still covers it while it goes on the same way at the same height, short of
-                    -- where a wall past that look's reach could be within wallOffset; a wall in reach: a ray every step
-                    local look = node.wallLook
-                    local covered = false
-                    if look and look.ignore == (ignore or 0) and look.flags == flags then
-                        local ox, oy = pos.x - look.x, pos.y - look.y
-                        local along = ox * look.dx + oy * look.dy
-                        local across = ox * look.dy - oy * look.dx
-                        covered = along >= 0.0 and along <= WALL_LOOK - wallOffset - WALL_MARGIN
-                            and across < WALL_DRIFT and across > -WALL_DRIFT and math.abs(pos.z - look.z) < WALL_DRIFT
-                            and dirX * look.dx + dirY * look.dy >= WALL_SAME_WAY
-                    end
-                    local wallHit, wallHitPos = false, nil
-                    if not covered then
-                        wallHit, wallHitPos = SyncProbe(
-                            pos.x, pos.y, pos.z,
-                            pos.x + dirX * WALL_LOOK, pos.y + dirY * WALL_LOOK, pos.z,
-                            flags, ignore or 0)
-                        if wallHit then
-                            node.wallLook = nil
-                        else
-                            look = look or {}
-                            look.x, look.y, look.z, look.dx, look.dy = pos.x, pos.y, pos.z, dirX, dirY
-                            look.ignore, look.flags = ignore or 0, flags
-                            node.wallLook = look
-                        end
-                    end
-
-                    if wallHit then
-                        local dx, dy = pos.x - wallHitPos.x, pos.y - wallHitPos.y
-                        if math.sqrt(dx * dx + dy * dy) < wallOffset then
-                            -- Straight back along the ray
-                            node.position = vector3(
-                                wallHitPos.x - dirX * wallOffset,
-                                wallHitPos.y - dirY * wallOffset,
-                                pos.z)
-                            local velIntoWall = velocity.x * dirX + velocity.y * dirY
-                            if velIntoWall > 0 then
-                                velocity = velocity - vector3(dirX * velIntoWall, dirY * velIntoWall, 0)
-                                velocity = velocity * wallFriction
-                            end
-                            node.previousPosition = node.position - velocity
-                        end
-                    end
-                end
-            end
-        end
-    end
-
-    -- On the grid every node has read its own ground (above)
-    if grid then return end
-
-    -- The unchecked nodes in between: never below the lower of their neighbours' ground, read only from a loose
-    -- neighbour right beside it (a pinned end's reading is stale)
-    local function groundBeside(other, p)
-        if other.pinned then return nil end
-        local g = other.ground
-        if not g or not g.hit then return nil end
-        local dx, dy = g.x - p.x, g.y - p.y
-        if dx * dx + dy * dy > 0.6 * 0.6 or math.abs(g.z - p.z) > 1.0 then return nil end
-        return g.z
-    end
     for i = 2, nodeCount - 1 do
         local node = nodes[i]
         if not node.pinned and i % checkSpacing ~= 0 then
@@ -813,20 +766,74 @@ function Rope.ApplyWorldCollision(rope, dt)
             local za, zb = groundBeside(nodes[i - 1], p), groundBeside(nodes[i + 1], p)
             local floorZ = za
             if zb and (not floorZ or zb < floorZ) then floorZ = zb end
-            -- Sagging well below both its neighbours with no ground beside it to go by: a probe of its own
             if not floorZ and p.z < math.min(nodes[i - 1].position.z, nodes[i + 1].position.z) - SAG_PROBE then
-                local hit, hz = groundUnder(node, p.x, p.y, p.z, flags, ignoreNear(anchors, p), r)
+                local hit, hz = groundUnder(node, p.x, p.y, p.z, wc.flags, ignoreNear(anchors, p), wc.r)
                 if hit then floorZ = hz end
             end
             if floorZ then
-                floorZ = floorZ + groundOffset
+                floorZ = floorZ + wc.groundOffset
                 if p.z < floorZ then
                     local v = p - node.previousPosition
+                    local friction = wc.groundKept
                     node.position = vector3(p.x, p.y, floorZ)
                     node.previousPosition = node.position
-                        - vector3(v.x * groundFriction, v.y * groundFriction, math.max(v.z, 0.0))
+                        - vector3(v.x * friction, v.y * friction, math.max(v.z, 0.0))
                 end
             end
         end
     end
+end
+
+function Rope.ApplyWorldCollision(rope, dt)
+    local cfg = Config.WorldCollision
+    -- This step in 1/60 s steps: the speeds below (moves in a 1/60 s step) are scaled by it
+    local r = Rope.StepScale(dt)
+    local gf = cfg.GroundFriction or 0.7
+    if wc.r ~= r or wc.ground ~= gf then
+        local kept = Rope.KeptOver
+        wc.r, wc.ground, wc.groundKept, wc.halfKept, wc.slowKept = r, gf, kept(gf, r), kept(0.5, r), kept(0.3, r)
+    end
+    -- A resource's rope may probe its own way (opts.collide: every Nth node, cars or not, props or not: a pump's hose)
+    local own = rope.opts and rope.opts.collide
+    local checkSpacing = own and own.spacing or cfg.CheckSpacing or 2
+    local vehicles = looksAtCars(rope)
+    wc.flags = Rope.WorldFlags(rope)
+    wc.groundOffset = cfg.GroundOffset or 0.05
+    wc.wallOffset = cfg.WallOffset or 0.06
+    -- The ground from the grid (Config.WorldCollision.Ground, the settings page) or by rays
+    wc.grid = cfg.Ground == 'grid'
+    wc.now = Rope.Now()
+    local anchors = probeAnchors(rope)
+    local nodes = rope.nodes
+    local nodeCount = #nodes
+
+    -- Cars first: a node's move this step is still from where the last step left it (the ground's friction below
+    -- moves that start)
+    local near = vehicles and carsNear(nodes) or nil
+    if near then
+        pushOffCars(nodes, near, dt or REF_DT, r, wc.groundKept)
+        rope.nearCars = true
+    elseif rope.nearCars then
+        rope.nearCars = nil
+        for i = 1, nodeCount do nodes[i].onCar = nil end
+    end
+
+    tidyGrid(wc.now, wc.grid)
+    for i = 1, nodeCount do
+        local node = nodes[i]
+        -- Every Nth node, and both ends (a loose end is the part most likely to hit something). On the grid every
+        -- node reads the ground (no ray to it); walls stay with the checked nodes.
+        local checked = i % checkSpacing == 0 or i == 1 or i == nodeCount
+        if not node.pinned and (checked or wc.grid) then
+            local velocity = node.position - node.previousPosition
+            if #velocity >= 0.001 * r then
+                local ignore = ignoreNear(anchors, node.position)
+                velocity = onGround(node, velocity, ignore)
+                if checked then offWall(node, velocity, ignore) end
+            end
+        end
+    end
+
+    -- On the grid every node has read its own ground (above)
+    if not wc.grid then betweenChecked(nodes, checkSpacing, anchors) end
 end

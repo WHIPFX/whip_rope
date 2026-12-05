@@ -239,6 +239,14 @@ local function whipKey(w)
         w.falloff, w.shine, w.bump }, '|')
 end
 
+--- A texture dictionary streamed in, waiting up to 3 s: loaded? Waits: from a thread.
+local function streamDict(dict)
+    RequestStreamedTextureDict(dict, false)
+    local deadline = GetGameTimer() + 3000
+    while not HasStreamedTextureDictLoaded(dict) and GetGameTimer() < deadline do Wait(50) end
+    return HasStreamedTextureDictLoaded(dict) and true or false
+end
+
 --- Whip's rope type for the settings now (registered if new), with the rope textures loaded (whip's dictionary
 --- first). False when the game takes no more rope types or the textures won't load. Waits: from a thread.
 function Rope.Mesh.LoadWhipRope()
@@ -246,10 +254,7 @@ function Rope.Mesh.LoadWhipRope()
     local key = whipKey(w)
     local t = whipTypes[key]
     if not t then
-        local dict = Config.Visuals.WhipTextureDict or 'whip_rope_seg'
-        RequestStreamedTextureDict(dict, false)
-        local deadline = GetGameTimer() + 3000
-        while not HasStreamedTextureDictLoaded(dict) and GetGameTimer() < deadline do Wait(50) end
+        streamDict(Config.Visuals.WhipTextureDict or 'whip_rope_seg')
         if whipTypeCount >= MAX_TYPES or poolFull then
             t = whipTypeNow
         else
@@ -294,10 +299,7 @@ local polyLoaded = {}
 function Rope.Mesh.LoadPolyTextures()
     local dict = Config.Visuals.PolyTextureDict or 'whip_rope_seg'
     if polyLoaded[dict] then return true end
-    RequestStreamedTextureDict(dict, false)
-    local deadline = GetGameTimer() + 3000
-    while not HasStreamedTextureDictLoaded(dict) and GetGameTimer() < deadline do Wait(50) end
-    polyLoaded[dict] = HasStreamedTextureDictLoaded(dict) and true or false
+    polyLoaded[dict] = streamDict(dict)
     return polyLoaded[dict]
 end
 
@@ -467,24 +469,26 @@ local function camera()
     return c.x, c.y, c.z
 end
 
---- Is a drawn rope near enough the camera to draw?
-local function inView(rope, cx, cy, cz)
-    local far = tonumber(Config.Visuals.PolyDistance) or 60.0
-    local nodes = rope.nodes
-    local n = #nodes
-    for _, k in ipairs({ 1, math.ceil(n / 2), n }) do
-        local p = nodes[k].position
-        local dx, dy, dz = p.x - cx, p.y - cy, p.z - cz
-        if dx * dx + dy * dy + dz * dz <= far * far then return true end
-    end
-    return false
+--- Is node `k` within `far2` (squared) of the camera?
+local function nodeNear(nodes, k, cx, cy, cz, far2)
+    local p = nodes[k].position
+    local dx, dy, dz = p.x - cx, p.y - cy, p.z - cz
+    return dx * dx + dy * dy + dz * dz <= far2
 end
 
---- Draw one rope from triangles along `points`, this frame.
-function Rope.Mesh.DrawPoly(rope, points)
+--- Is a drawn rope near enough the camera to draw? (Its ends or its middle.)
+local function inView(rope, cx, cy, cz)
+    local far = tonumber(Config.Visuals.PolyDistance) or 60.0
+    local far2 = far * far
+    local nodes = rope.nodes
+    local n = #nodes
+    return nodeNear(nodes, 1, cx, cy, cz, far2) or nodeNear(nodes, math.ceil(n / 2), cx, cy, cz, far2)
+        or nodeNear(nodes, n, cx, cy, cz, far2)
+end
+
+--- Draw one rope in view from triangles along `points`, the camera at cx, cy, cz.
+local function drawPoly(rope, points, cx, cy, cz)
     local v = Config.Visuals
-    local cx, cy, cz = camera()
-    if not inView(rope, cx, cy, cz) then return 0 end
     local r = tonumber(v.PolyRadius) or 0.0175
     local sides = math.max(1, math.min(16, math.floor(tonumber(v.PolySides) or 2)))
     local faces = v.PolyFaces or 'both'
@@ -496,14 +500,23 @@ function Rope.Mesh.DrawPoly(rope, points)
     else
         tube(points, cx, cy, cz, r, light, sides, faces, dict, tex, lays)
     end
+end
+
+--- Draw one rope from triangles along `points`, this frame: 1, or 0 when it is out of view.
+function Rope.Mesh.DrawPoly(rope, points)
+    local cx, cy, cz = camera()
+    if not inView(rope, cx, cy, cz) then return 0 end
+    drawPoly(rope, points, cx, cy, cz)
     return 1
 end
 
---- Draw every triangle rope this frame (asleep and at rest too).
+--- Draw every triangle rope in view this frame (asleep and at rest too); its points are only worked out when it is.
 function Rope.Mesh.DrawPolyRopes(ropes)
+    local cx, cy, cz
     for _, rope in pairs(ropes) do
         if rope.lookStyle == 'poly' and rope.lookReady then
-            Rope.Mesh.DrawPoly(rope, Rope.RopePoints(rope))
+            if not cx then cx, cy, cz = camera() end
+            if inView(rope, cx, cy, cz) then drawPoly(rope, Rope.RopePoints(rope), cx, cy, cz) end
         end
     end
 end

@@ -84,10 +84,12 @@ local function stiffnessAt(cfg, x, L)
 end
 
 --- How many substeps a step of `dt` is cut into: Xpbd.Substeps per 1/60 s, rounded, at least one.
+local MAX_PASSES = 64
+local function passes(n) return math.max(1, math.min(MAX_PASSES, n)) end
 function X.Passes(dt)
-    local per = math.floor(math.max(1, math.min(64, num(Config.Xpbd and Config.Xpbd.Substeps, 8))))
+    local per = math.floor(passes(num(Config.Xpbd and Config.Xpbd.Substeps, 8)))
     if not dt or dt <= 0 then return per end
-    return math.max(1, math.min(64, math.floor(per * X.StepTime(dt) / REF_DT + 0.5)))
+    return passes(math.floor(per * X.StepTime(dt) / REF_DT + 0.5))
 end
 
 -- The solve's step time, eased: frame times jitter and the solve is softer the longer its substep, so a taut rope would
@@ -688,7 +690,6 @@ local function pullOver(cfg, d, L, rate, ceiling)
     local damper = cfg.pullDamping * rate * (rate > 0.0 and OPENING_DAMPING or 1.0)
     return math.max(0.0, math.min(spring + damper, spring * MAX_DAMPING_BOOST))
 end
-local function pullBetween(s, cfg, d, rate, ceiling) return pullOver(cfg, d, s.L, rate, ceiling) end
 
 --- A point `u` along the rope (a node, and how far on to the next), as x, y, z.
 local function pointAlong(nodes, u)
@@ -963,7 +964,7 @@ local function pullEnds(rope, s, dt)
     end
     if hand then ceiling = math.min(ceiling, cfg.grip) end
     s.ceiling = ceiling
-    local pull = d > 1e-3 and pullBetween(s, cfg, d, rate, ceiling) or 0.0
+    local pull = d > 1e-3 and pullOver(cfg, d, s.L, rate, ceiling) or 0.0
     -- A hand is at its grip when the pull reaches it, or past the rope's hard stretch whatever it pulls
     local atGrip = hand and (pull >= cfg.grip * 0.97 or d > s.L * (1.0 + s.hard))
     if pull > ceiling then pull = ceiling end

@@ -35,7 +35,8 @@ local function wasAt(n0, n1, s)
     return n0.touchAt * (1.0 - s) + n1.touchAt * s
 end
 
---- touch's first test, in plain numbers (no vector made): are links a0-a1 and b0-b1 too far apart to touch?
+--- touch's first test, in plain numbers (no vector made): are links a0-a1 and b0-b1 too far apart to touch? Answers
+--- that, and their nearest points (as nearest does).
 local function farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest)
     local p1x, p1y, p1z = pa0.x, pa0.y, pa0.z
     local p2x, p2y, p2z = pb0.x, pb0.y, pb0.z
@@ -81,7 +82,7 @@ local function farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest)
         local mx, my, mz = dx - wx, dy - wy, dz - wz
         moved = math.sqrt(mx * mx + my * my + mz * mz)
     end
-    return dist >= gap + math.max(moved, rest)
+    return dist >= gap + math.max(moved, rest), s, t
 end
 
 --- Push link `ka` of `na` and link `kb` of `nb` apart if closer than `gap`, on the side each was on at the last pass
@@ -91,7 +92,6 @@ end
 local function touch(na, ka, nb, kb, gap, keep, speed, rest, across, stick)
     local a0, a1, b0, b1 = na[ka], na[ka + 1], nb[kb], nb[kb + 1]
     local pa0, pa1, pb0, pb1 = a0.position, a1.position, b0.position, b1.position
-    if not across and farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest) then return false, false end
     local s, t
     local n = across
     if n then
@@ -101,7 +101,9 @@ local function touch(na, ka, nb, kb, gap, keep, speed, rest, across, stick)
         s, t = nearest(fa0, fa1, fb0, fb1)
         if #((fb0 + (fb1 - fb0) * t) - (fa0 + (fa1 - fa0) * s)) >= gap then return false, false end
     else
-        s, t = nearest(pa0, pa1, pb0, pb1)
+        local far
+        far, s, t = farApart(a0, a1, b0, b1, pa0, pa1, pb0, pb1, gap, rest)
+        if far then return false, false end
     end
     local d = (pb0 + (pb1 - pb0) * t) - (pa0 + (pa1 - pa0) * s)
 
@@ -205,6 +207,7 @@ Rope.Touching = 0
 -- This step's ropes (Rope.TouchFind), the ones near another, and the pairs of their links near enough to look at:
 -- link KA[c] of rope LIST[PA[c]] against link KB[c] of rope LIST[PB[c]], PAIRS of them
 local LIST, NEARBY = {}, {}
+local BOXES = {}    -- each listed rope's box this step (reused)
 local PA, KA, PB, KB, PAIRS = {}, {}, {}, {}, 0
 local ENDS = {}   -- [2i - 1], [2i]: the two things rope LIST[i] is tied to (lower first), or false
 local GAP, KEEP, RESTING, CARRY = 0.04, 1.0, 0.0, false
@@ -266,8 +269,8 @@ function Rope.TouchFind(ropes, dt)
             ends[i * 2 - 1], ends[i * 2] = false, false
         end
     end
-    local boxes = {}
-    for i = 1, #list do boxes[i] = boxOf(list[i].nodes, gap + NEAR) end
+    local boxes = BOXES
+    for i = 1, #list do boxes[i] = boxOf(list[i].nodes, gap + NEAR, boxes[i]) end
     local near, any = {}, false
     for i = 1, #list - 1 do
         for j = i + 1, #list do
