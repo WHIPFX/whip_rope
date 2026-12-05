@@ -63,7 +63,9 @@ function H.reset()
         Rope.System.ropes = {}
         Rope.HangingPlayers = {}
         Rope.Lag, Rope.TheirSpan, Rope.Driven = {}, {}, {}
-        Rope.Frame = 0
+        -- Frames keep counting, with a gap: a once-a-frame cache never takes a frame of the last test as this one's,
+        -- or as the one before it
+        Rope.Frame = (Rope.Frame or 0) + 1
         -- (who is about is looked at again: the clock starts again from nought)
         if Rope.PedCache then Rope.PedCache.lastUpdate, Rope.PedCache.peds = -1e9, {} end
     end
