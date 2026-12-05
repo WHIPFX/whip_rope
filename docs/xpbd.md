@@ -10,8 +10,8 @@ backstop, the pull back, the snap-back's stored energy). Below, "classic" means 
 compliances: its weight, its swing, its stretch, a hand on it, a post, a player hanging off it. Cars and props are
 pulled with a force from its stretch, as classic pulls them.
 
-Owners pick an engine in /whip → Settings → Rope → Rope engine; each engine's own settings show only while it is
-picked. Every game uses the server's choice, and a rope already out switches over in place.
+Owners pick an engine in /whip → Settings → Rope → Rope engine; each engine's own settings are in config.lua. Every
+game uses the server's choice, and a rope already out switches over in place.
 
 ## What XPBD does each step (client/xpbd.lua)
 

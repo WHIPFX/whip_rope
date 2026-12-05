@@ -102,14 +102,9 @@ function Rope.ReleaseLookModels()
     Rope.Mesh.ReleasePolyTextures()
 end
 
--- Look settings changed: thickness and overlap just re-place the pieces; anything else redraws every rope
-Whip.onConfigChanged('Visuals', function(value, old, key)
-    if value == old and type(value) ~= 'table' then return end
-    if key == 'Visuals.SegmentThickness' or key == 'Visuals.SegmentOverlap' then
-        for _, rope in pairs(Rope.System.ropes) do rope.segmentLast = nil end
-        return
-    end
-    Rope.RedrawRopes()
+-- The look changed: every rope redrawn
+Whip.onConfigChanged('Visuals.Style', function(value, old)
+    if value ~= old then Rope.RedrawRopes() end
 end)
 
 -- ============================================================================

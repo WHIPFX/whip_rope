@@ -17,8 +17,8 @@ function Rope.Engine()
     return ENGINES[s] and s or DEFAULT
 end
 
--- Classic reads the settings page's Verlet tuning as config.lua has it (taken at load, before saved settings apply),
--- so tuning Verlet never changes Classic; the rest of Config is live.
+-- Classic reads Verlet's tuning as config.lua has it (taken at load), so tuning Verlet never changes Classic; the rest
+-- of Config is live.
 local PINNED = {
     Coupling = { ElasticStretch = true, ElasticPull = true, StiffPull = true, MaxStretch = true, PullBack = true },
     Physics = { EnergyStorageEnabled = true },

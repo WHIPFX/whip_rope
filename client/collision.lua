@@ -279,7 +279,7 @@ end
 -- ============================================================================
 -- THE GROUND FROM A GRID (Config.WorldCollision.Ground = 'grid')
 -- ============================================================================
--- The other way to find the ground (the settings page swaps them at once): each point of a grid GRID_CELL apart is
+-- The other way to find the ground: each point of a grid GRID_CELL apart is
 -- looked down a GRID_BAND at a time, on from under each surface hit, and every surface kept (GRID_KEEP_MS, or
 -- GRID_KEEP_EMPTY_MS if none: the map may not have loaded), per set of flags. A node blends the four points round it
 -- instead of casting a ray, so all ropes share the answers. Walls, cars and people still use rays, as does a node
@@ -800,7 +800,7 @@ function Rope.ApplyWorldCollision(rope, dt)
     wc.flags = Rope.WorldFlags(rope)
     wc.groundOffset = cfg.GroundOffset or 0.05
     wc.wallOffset = cfg.WallOffset or 0.06
-    -- The ground from the grid (Config.WorldCollision.Ground, the settings page) or by rays
+    -- The ground from the grid (Config.WorldCollision.Ground) or by rays
     wc.grid = cfg.Ground == 'grid'
     wc.now = Rope.Now()
     local anchors = probeAnchors(rope)

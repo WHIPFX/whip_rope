@@ -153,8 +153,8 @@ local function ResolveEndAnchor(rope, which)
 end
 Rope.ResolveEndPoint = ResolveEndAnchor
 
--- The pull's settings (Config.Coupling, Config.Keep) with their defaults, read once a frame into one reused table: the
--- settings page changes them live, and a new Config table is read at once.
+-- The pull's settings (Config.Coupling, Config.Keep) with their defaults, read once a frame into one reused table; a
+-- new Config table is read at once.
 local tuned, tunedFrame, tunedFrom, tunedKeep = {}, -1, nil, nil
 local function tuning()
     local c, k = Config.Coupling, Config.Keep

@@ -41,7 +41,7 @@ function X.On()
     return Config.Physics ~= nil and Config.Physics.Solver == 'xpbd'
 end
 
---- The settings with their defaults, read once a frame into one reused table (the settings page changes them live).
+--- The settings with their defaults, read once a frame into one reused table.
 local current = {}
 local currentFrame = -1
 local function settings()

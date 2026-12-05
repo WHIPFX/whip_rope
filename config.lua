@@ -85,7 +85,7 @@ Config.Rope.SegmentLength = Config.Rope.Length / (Config.Rope.SegmentCount - 1)
 Config.Physics = {
     -- The rope engine (also on the settings page; a rope already out switches over where it is):
     --   'classic'  nodes pulled to length by passes, the pull from Config.Coupling (client/classic/)
-    --   'verlet'   the same kind of rope, its tuning on the settings page
+    --   'verlet'   the same kind of rope, its pull from Config.Coupling
     --   'xpbd'     experimental: the rope and what it is tied to solved together with real masses (Config.Xpbd)
     Solver = 'xpbd',
 

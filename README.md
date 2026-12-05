@@ -51,10 +51,10 @@ While you hold an end, you can walk or jog but not sprint.
 
 ## Configuration
 
-- **`/whip` → Settings → Rope:** who may handle a rope, whether tying to a car needs its keys, tying to the map,
-  reach, the rope's length and node count, ropes per player, the rope engine, what a rope bumps into, hanging and
-  holding.
-- **`config.lua`:** how the rope pulls, moves and looks. Each setting is explained there.
+- **`/whip` → Settings → Rope:** the rope's length and node count, ropes per player, the rope engine and look, who
+  may handle a rope, whether tying to a car needs its keys, tying to the map, hanging, and what a rope bumps into.
+- **`config.lua`:** everything else: how the rope pulls, moves and looks, reach, holding and being dragged. Each
+  setting is explained there.
 
 ### The rope engine
 
@@ -62,18 +62,16 @@ While you hold an end, you can walk or jog but not sprint.
 
 - **Classic**: whip_rope 1.0.2's rope, exactly (`client/classic/`, loaded by `client/classic.lua`). The nodes are
   pulled to length by repeated passes, and how hard the rope pulls a car is a separate tuned model (`Config.Coupling`:
-  a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has it: the settings page's tuning is
-  Verlet's and does not reach it.
+  a spring curve, a backstop, a pull back, a snap-back), as `config.lua` has it at load.
 - **Verlet**: the same kind of rope, with its own ground and wall collision and ropes against ropes, and its passes,
-  air and pull tuned on the settings page.
+  air and pull tuned in `config.lua`.
 - **XPBD (Experimental)**, the default: the rope is solved with real masses (`Config.Xpbd`), and the cars and props it
   is tied to are pulled with a force from its stretch. Its tension, its hard stop, the snap when it is let go and a
   hanging player's weight all come out of the one solve. A hand holds with a grip (in newtons): pulled harder, the rope
   leaves the hand or drags the player. A rope can be set to snap past its strength. For the same cost it is the
   stiffer rope.
 
-The settings page shows each engine's own settings only while it is picked. Every player uses the server's choice,
-and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
+Every player uses the server's choice, and ropes already out switch over where they are. `docs/xpbd.md` explains the solve.
 
 ### The rope look
 
@@ -88,7 +86,7 @@ and ropes already out switch over where they are. `docs/xpbd.md` explains the so
   light is baked in, so it casts no shadow.
 
 A look that will not load on a player's game falls back to the next. A resource's rope with pieces of its own (a pump's
-hose) keeps them. Each look's own settings show only while it is picked; `docs/looks.md` explains each.
+hose) keeps them. Each look's own settings are in `config.lua`; `docs/looks.md` explains each.
 
 See **Rope System** in WHIP's docs (`whip_core/docs.html`).
 

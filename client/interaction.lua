@@ -221,10 +221,6 @@ function Rope.SetHoldingWalk(on)
     applyHoldWalk()
 end
 
--- Settings changed while holding apply at once
-Whip.onConfigChanged('Holding.Speed', function() if holdWalk then applyHoldWalk() end end)
-Whip.onConfigChanged('Holding.WalkStyle', function() if holdWalk then applyHoldWalk() end end)
-
 --- whip_core restarted or stopped and forgot the override: the next SetHoldingWalk sets it again.
 function Rope.ForgetHoldingWalk()
     holdWalk = false

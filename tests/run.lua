@@ -658,22 +658,20 @@ test('settings_page', function()
     local values = {}
     for _, o in ipairs(solver and solver.options or {}) do values[o.value] = true end
     check(values.classic and values.verlet and values.xpbd, 'the engine can be set to classic, verlet or xpbd')
-    local wrong = {}
+    -- Choices only: an engine's tuning and a look's own settings stay in config.lua
+    local tuning = {}
     for _, r in ipairs(rows) do
-        local isX = r.key:match('^Xpbd%.') ~= nil
-        local w = r.shownWhen
-        if isX and not (w and w.path == 'Physics.Solver' and w.equals == 'xpbd') then wrong[#wrong + 1] = r.key end
-        if w and w.path == 'Physics.Solver' and w.equals == 'verlet' and isX then wrong[#wrong + 1] = r.key end
-    end
-    check(#wrong == 0, 'every XPBD setting shows only with XPBD (' .. table.concat(wrong, ', ') .. ')')
-    local classicRows = 0
-    for _, r in ipairs(rows) do
-        if r.shownWhen and r.shownWhen.path == 'Physics.Solver' and r.shownWhen.equals == 'verlet' then
-            classicRows = classicRows + 1
+        if r.key:match('^Xpbd%.') or r.key:match('^Coupling%.') or r.key:match('^Keep%.')
+            or (r.key:match('^Physics%.') and r.key ~= 'Physics.Solver')
+            or (r.key:match('^Visuals%.') and r.key ~= 'Visuals.Style') then
+            tuning[#tuning + 1] = r.key
         end
     end
-    print(('  %d rows; %d shown only with Verlet'):format(#rows, classicRows))
-    check(classicRows >= 5, 'Verlet has its own rows too')
+    check(#tuning == 0, 'no engine or look tuning on the page (' .. table.concat(tuning, ', ') .. ')')
+    local looks = {}
+    for _, o in ipairs(byKey['Visuals.Style'] and byKey['Visuals.Style'].options or {}) do looks[o.value] = true end
+    check(looks.segments and not looks.balls, 'the looks offered are for players (no test balls)')
+    print(('  %d rows'):format(#rows))
 end)
 
 test('carry_together', function()

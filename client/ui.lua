@@ -297,12 +297,6 @@ Whip.register(function()
     end
 end)
 
--- Reach changed: apply it to the tie prompt at once
-Whip.onConfigChanged('Rules.Reach', function(value)
-    TIE.reach = tonumber(value) or TIE.reach
-    if tieUp then Whip.core:UpdateAction('tie', { reach = TIE.reach }) end
-end)
-
 -- Tying to the map turned on or off: a tie prompt up now is put up again
 Whip.onConfigChanged('Rules.TieToMap', function()
     if tieUp then

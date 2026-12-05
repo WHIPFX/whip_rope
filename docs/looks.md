@@ -3,8 +3,8 @@
 whip_rope's physics works out where the rope's points are; a **look** draws the rope through them. The rope pieces
 look is a frozen, collision-free prop for every gap between two points, placed every frame with SetEntityMatrix: one
 entity and one native call a piece, every frame, for every rope near a player. The other looks draw a rope with no
-entities at all. Pick one in /whip → Settings → Rope → Rope look (each look's own settings show only while it is
-picked); /ropebench compares what each costs on your game.
+entities at all. Pick one in /whip → Settings → Rope → Rope look (each look's own settings are in config.lua's
+Config.Visuals; the balls are there only); /ropebench compares what each costs on your game.
 
 | Look | What it is | Entities | Calls a frame (24 nodes) | Light and shadow |
 |---|---|---|---|---|
@@ -76,8 +76,8 @@ place an entity's own cost shows).
 
 - Whether GTA's rope textures find whip's textures by name (registered from a streamed dictionary): if not, the
   `gtawhip` rope draws with GTA's default rope texture, in whip's shape and size.
-- Which way round the rope shader maps the strand texture: Visuals.WhipDistanceMapping and the two UV scales are on the
-  settings page to line it up.
+- Which way round the rope shader maps the strand texture: Visuals.WhipDistanceMapping and the two UV scales in config.lua
+  line it up.
 - Which side of a drawn triangle the game shows (PolyFaces), and whether drawn triangles take the depth of the scene
   the same way props do (they are drawn in the game's own pass for Deadline's trails).
 - The real cost of each look, which /ropebench answers.
