@@ -67,6 +67,8 @@ local function settings()
     t.maxAccel = math.max(1.0, num(c.MaxAcceleration, 20.0))
     t.breaking = c.Breaking == true
     t.breakAt = math.max(1000.0, num(c.BreakAt, 120000.0))
+    -- A hard length's ceiling (opts.maxStretch times this), as classic has it
+    t.hardCeiling = math.max(1.0, num(Config.Coupling and Config.Coupling.HardCeiling, 2.0))
     return t
 end
 
@@ -194,15 +196,18 @@ local function setupEnd(rope, s, k, which, dt, now)
 
     -- A body: this game moves it and the rope may pull it (tied long enough); a wedged one stays a body
     local body = entity ~= nil and cpl.Enabled ~= false and P.weMove(entity) and settled(rope, which, now)
-    -- A car driven away from an anchor on a rope with a hard length (a pump on its island) is never held: the pump
-    -- tears away instead
-    if body and isVehicle and rope.opts and rope.opts.maxStretch then
+    -- A car driven away from an anchor on a rope with a hard length (a pump on its island) is not held below its
+    -- ceiling, so the pump tears away; at the ceiling it is held there (s.drivenOff) until it does, as classic holds it
+    local hard = rope.opts and tonumber(rope.opts.maxStretch)
+    if body and isVehicle and hard then
         local other = which == 'origin' and 'tail' or 'origin'
         local otherAt = P.anchorThisFrame(rope, other)
         if otherAt and not P.bodyOf(rope, other) then
             local away = anchor - otherAt
             local d = #away
-            if d > 0.01 and P.drivenAway(rope, which, away / d) then body = false end
+            if d > 0.01 and P.drivenAway(rope, which, away / d) then
+                if d < Rope.LengthOf(rope) * (1.0 + hard * s.cfg.hardCeiling) then body = false else s.drivenOff = true end
+            end
         end
     end
 
@@ -220,9 +225,10 @@ local function setupEnd(rope, s, k, which, dt, now)
         ---@cast mass -nil
         e.role, e.entity, e.isVehicle = 'body', entity, isVehicle
         e.mass = math.max(mass, MIN_BODY_KG)
-        -- Slowed by a hard stop, a thing pulling away is held, not still: it stays the one the stop holds
+        -- Slowed by a hard stop, a thing pulling away is held, not still: it stays the one the stop holds. A prop on a
+        -- rope with a hard length (a torn pump) is never still, as classic's: it is dragged, never an anchor
         local heldAt = HELD[entity]
-        e.still = P.isStill(rope, which) and not (heldAt and now - heldAt < HELD_MS)
+        e.still = P.isStill(rope, which) and not (heldAt and now - heldAt < HELD_MS) and not (hard and not isVehicle)
     else
         e.role = endType == 'held' and 'hand' or 'fixed'
     end
@@ -256,6 +262,7 @@ function X.Begin(rope, dt)
     WhipCost.stop('rope: step, people + explosions', cost)
 
     cost = WhipCost.start()
+    s.drivenOff = false
     setupEnd(rope, s, 1, 'origin', dt, now)
     setupEnd(rope, s, 2, 'tail', dt, now)
     -- How fast the rope as a whole goes: the mean of its held ends' speeds (no node goes MAX_NODE_SPEED faster). A car
@@ -951,10 +958,23 @@ local function sidePull(cfg, e, P, scaled, dk, Lk, rk)
     return math.min(p, c)
 end
 
+--- A rope with a hard length at its ceiling (opts.maxStretch times HardCeiling) between a car and a prop (a torn pump):
+--- the prop is dragged whatever it weighs, and the car feels neither the pull nor the stop, as classic's. The end
+--- dragged (1 or 2), or nil.
+local function draggedEnd(rope, s)
+    local e1, e2 = s.ends[1], s.ends[2]
+    if not (s.tethered and rope.opts and rope.opts.maxStretch) or e1.role ~= 'body' or e2.role ~= 'body'
+        or e1.isVehicle == e2.isVehicle or s.d < s.L * (1.0 + s.hard * s.cfg.hardCeiling) then
+        return nil
+    end
+    return e1.isVehicle and 2 or 1
+end
+
 --- One rope's pull, as settled, handed to each car or prop this game moves; every end's tension; a hand's grip.
 local function pullEnds(rope, s, dt)
     local cfg = s.cfg
     local e1, e2 = s.ends[1], s.ends[2]
+    s.dragged = draggedEnd(rope, s)
     local d, rate, hand = s.d, s.rate, s.hand
     local ux, uy, uz = s.ux, s.uy, s.uz
     local ax, ay, az, bx, by, bz = s.ax, s.ay, s.az, s.bx, s.by, s.bz
@@ -997,7 +1017,7 @@ local function pullEnds(rope, s, dt)
         local mine = 0.0
         local onThis = k == 1 and pull1 or pull2
         if e.role == 'body' then
-            mine = onThis
+            mine = (s.dragged and s.dragged ~= k) and 0.0 or onThis
             if mine >= cfg.minPull and Rope.Phys.weMove(e.entity) and strapLets(rope, e, ux, uy, uz) then
                 local dv = mine / e.mass * dt
                 give(rope, e, px * dv, py * dv, pz * dv)
@@ -1084,7 +1104,7 @@ local function backstop(rope, s, dt)
             sideStop(rope, s, e2, s.d2, s.L2, s.rate2, bx, by, bz, dt))
         return
     end
-    local hardAt = s.L * (1.0 + s.hard)
+    local hardAt = s.L * (1.0 + s.hard * (s.drivenOff and cfg.hardCeiling or 1.0))
     if not s.tethered or d <= hardAt then return end
     local w1 = e1.role == 'body' and 1.0 / e1.mass or 0.0
     local w2 = e2.role == 'body' and 1.0 / e2.mass or 0.0
@@ -1097,6 +1117,11 @@ local function backstop(rope, s, dt)
         if fix1 ~= fix2 then
             if fix1 > fix2 then w1 = 0.0 else w2 = 0.0 end
         end
+    end
+    -- At a hard length's ceiling, a prop on it is dragged whatever it weighs: it takes the whole stop
+    local drag = s.dragged
+    if drag then
+        if drag == 1 then w1, w2 = 1.0 / e1.mass, 0.0 else w1, w2 = 0.0, 1.0 / e2.mass end
     end
     if w1 + w2 <= 0.0 then return end
     local r1, r2 = w1 > 0.0 and e1.rec or nil, w2 > 0.0 and e2.rec or nil
@@ -1124,7 +1149,7 @@ local function backstop(rope, s, dt)
     end
     if open <= 0.0 then return end
     -- No thing takes more than BACKSTOP (m/s²) from all the hard stops on it in a step
-    local room = BACKSTOP * dt
+    local room = drag and math.huge or BACKSTOP * dt
     local j = open / (w1 + w2)
     if r1 then j = math.min(j, math.max(0.0, room - math.sqrt(r1.dx * r1.dx + r1.dy * r1.dy + r1.dz * r1.dz)) / w1) end
     if r2 then j = math.min(j, math.max(0.0, room - math.sqrt(r2.dx * r2.dx + r2.dy * r2.dy + r2.dz * r2.dz)) / w2) end
@@ -1139,7 +1164,7 @@ local function backstop(rope, s, dt)
     else
         most2 = BACKSTOP_SHARE * cfg.maxAccel * math.max(BASE_KG, w1 > 0.0 and e1.mass or e2.mass) + against
     end
-    j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt)
+    if not drag then j = math.min(j, math.max(0.0, most2 - math.max(e1.given, e2.given)) * dt) end
     if j <= 0.0 then return end
     if (w1 > 0.0) ~= (w2 > 0.0) then HELD[(w1 > 0.0 and e1 or e2).entity] = Rope.Now() end
     if r1 then

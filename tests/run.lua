@@ -571,6 +571,48 @@ test('hard_length', function()
     check(math.abs(vp - vc) < 1.5, 'the prop is dragged along at the car\'s speed')
 end)
 
+test('pump_torn_off', function()
+    -- whip_fuel's hose (3 m, hard length 30%, told at 35% for 250 ms) on a pump that cannot move, and a car driving off
+    -- with it: free to its ceiling so the pump is told to tear, held there while the server answers (700 ms), then the
+    -- hose moved onto a frozen copy of the pump, let go 300 ms later and dragged
+    H.reset()
+    H.config('xpbd', { ['Drag.Enabled'] = false })
+    local OUTLET = vec(0, 0, 1.2)
+    local pump = H.addProp({ pos = vec(0, 0, 0), mass = 1400, frozen = true, netId = 0 })
+    local car = H.addVehicle({ pos = vec(1.8, 0, 0.7), heading = 0.0, driver = true, targetSpeed = 8.0, engine = 5.0,
+        netId = 21 })
+    local rope = H.rope({ count = 25, link = 0.125, start = vec(0, 0, 1.2),
+        opts = { maxStretch = 0.3, watch = { stretch = 0.35, holdMs = 250 } },
+        origin = { object = pump, offset = OUTLET }, tail = { vehicle = car, offset = vec(-0.9, -1.2, 0.3) } })
+    local function span()
+        local n = rope.nodes
+        return #(n[#n].position - n[1].position) / Rope.LengthOf(rope) - 1.0
+    end
+    local t, over, toldAt, tornAt, copy, longest = 0.0, 0.0, nil, nil, nil, 0.0
+    H.run(10.0, 60, function()
+        t = t + 1 / 60
+        local s = span()
+        longest = math.max(longest, s)
+        if not toldAt then
+            over = s > 0.35 and over + 1 / 60 or 0.0
+            if over >= 0.25 then toldAt = t end
+        elseif not tornAt and t >= toldAt + 0.7 then
+            copy = H.addProp({ pos = vec(0, 0, 0), mass = 1400, frozen = true, netId = 30 })
+            H.setEnd(rope, 'origin', { object = copy, offset = OUTLET })
+            rope.originLastCoupleType = nil
+            tornAt = t
+        elseif tornAt and t >= tornAt + 0.3 then
+            H.entity(copy).frozen = false
+        end
+    end)
+    local vc, vp = #H.entity(car).vel, copy and #H.entity(copy).vel or 0.0
+    print(('  told at %s s; the hose at most %s%%; at 10 s the car %s m/s, the pump %s m/s'):format(fmt(toldAt or -1),
+        fmt(longest * 100), fmt(vc), fmt(vp)))
+    check(toldAt ~= nil, 'pulled past 35% long enough: the pump is told to tear')
+    check(longest < 1.5, 'held at its ceiling while the server answers (' .. fmt(longest * 100) .. '%)')
+    check(vc > 5.0 and math.abs(vc - vp) < 1.0, 'the car drags the torn pump along')
+end)
+
 test('ground_drag', function()
     H.reset()
     H.config('xpbd')

@@ -69,8 +69,9 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
      (Rope.Phys.IMPULSE_FELT), so XPBD gives a car twice its pull. Classic gives it once (its tuning allows for the
      half). The harness models it.
    - **The hard stop.** Past the **HardStretch** (35%) a backstop takes the speed the ends open at out of the two, by
-     what each weighs (a still one holds; what it slows against one is held there, not still, however slow), the pull and it together at most half as much again as that ceiling (the
-     other still: as the ceiling of the one it slows, a tank's on a tank), and at most 40 m/s² from any one thing. An
+     what each weighs (a still one holds; what it slows against one is held there, not still, however slow), the pull
+     and it together at most half as much again as that ceiling (the other still: as the ceiling of the one it slows, a
+     tank's on a tank), and at most 40 m/s² from any one thing. An
      end other ropes hold back is dragged like any other: at its hard stop the rope is a chain. But an end HELD DOWN
      holds, as a post: another rope at its hard stop (within 90% of it) ties it back to the ground, or to a thing held
      down in turn, however far down a line (a tank pulling a car tied to the ground is stopped; one towing a line of
@@ -79,6 +80,10 @@ both the same way. Rope.SolvePasses(dt) is classic's passes or XPBD's substeps f
      (at most 0.5 m/s), once a frame: a driver at full throttle is held at the hard stop rather than creep, and a rope
      pulled long between two moving things comes back; never against another hard stop holding the same thing to the
      ground the other way. Between two driven cars on one rope it is still a strap (Keep.SplitRelease).
+   - **A hard length** (opts.maxStretch, a pump's hose) has a ceiling at Coupling.HardCeiling times it, as classic's.
+     A car driven away from an anchor is free up to the ceiling (so the pump is told to tear) and held there. A prop on
+     it is never still, and at the ceiling it is dragged whatever it weighs: it takes the whole stop, and the car feels
+     neither the pull nor the stop.
    - **What it reports.** Each end's tension (rope.originTension / tailTension, N) is the pull and the rope's own load;
      rope.originPullN / tailPullN what a car or prop there is pulled with (0 when nothing is, so the rope may rest). A
      hand at its grip, or past the rope's hard stretch whatever it pulls, counts up rope.originGripFor / tailGripFor
