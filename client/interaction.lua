@@ -654,8 +654,9 @@ function Rope.EnsureRopeProps(rope)
                 and IsModelInCdimage(Rope.SegmentModel()) and Rope.EnsureLookLoaded('segments') then
                 style = 'segments'
             end
-            -- Its own pieces load first (client/api.lua)
+            -- Its own pieces load first (client/api.lua), and the props riding on it in any look (client/attach.lua)
             if style == 'segments' then Rope.LoadOwnLook(rope) end
+            Rope.Attach.Load(rope)
             if Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end
             if generation == Rope.LookGeneration() then
                 Rope.CreateRopeVisuals(rope, style)
