@@ -21,6 +21,9 @@
         watch = { stretch = 0.35, holdMs = 250, broken = true }   raises ropeStretched and ropeEndBroken (below)
         maxStretch = 0.2  a hard length 20% past its own; left out, the rope is elastic
       SetRopeEnd(id, which, end)    moves end 'origin' | 'tail': true, or false and why
+      SetRopeLength(id, length, seconds)   its length made `length` metres (0.5 to 100) over `seconds` (0 or left out:
+                                    at once), as a winch takes a rope in or lets it out: true, or false and why. Its
+                                    links grow or shrink; there are as many as it was made with
       SetRopeRules(id, rules)       { take?, hang?, stretch? } from now on (stretch false stops the watch): true, or
                                     false and why
       RemoveRope(id)                takes it away: true, or false and why
@@ -196,6 +199,22 @@ function Ropes.setEnd(id, which, e, resource)
     return true
 end
 
+local MOST_WIND_S = 60.0
+
+--- `resource`'s rope made `length` metres long over `seconds`: every game takes its links in or out over that time,
+--- and a game that sees it later builds it at the new length.
+function Ropes.setLength(id, length, seconds, resource)
+    local rope = Ropes.all[tonumber(id)]
+    if not rope or rope.byResource ~= resource then return false, 'not your rope' end
+    length = tonumber(length)
+    if not length or length ~= length then return false, 'length is in metres' end
+    length = math.max(0.5, math.min(100.0, length))
+    local secs = math.max(0.0, math.min(MOST_WIND_S, tonumber(seconds) or 0.0))
+    rope.link = length / (rope.nodes - 1)
+    TriggerClientEvent('whip_rope:length', -1, rope.id, rope.link, secs)
+    return true
+end
+
 --- `resource`'s rope's rules from now on: `rules` = { take?, hang?, stretch? }; a field left out stays, stretch false
 --- stops the stretch watch.
 function Ropes.setRules(id, rules, resource)
@@ -239,6 +258,10 @@ end)
 
 exports('SetRopeEnd', function(id, which, e)
     return Ropes.setEnd(id, which, e, GetInvokingResource() or GetCurrentResourceName())
+end)
+
+exports('SetRopeLength', function(id, length, seconds)
+    return Ropes.setLength(id, length, seconds, GetInvokingResource() or GetCurrentResourceName())
 end)
 
 exports('RemoveRope', function(id)

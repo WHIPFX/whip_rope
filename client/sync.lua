@@ -150,6 +150,45 @@ RegisterNetEvent('whip_rope:correction', function(data)
     DebugPrint('rope', data.serverRopeId, 'put back as the server has it')
 end)
 
+-- A resource's rope taken in or let out (SetRopeLength): its links eased to their new length over the time given, a
+-- frame at a time, on one thread while any rope is winding.
+local winding = {}      -- [serverRopeId] = { rope, from, to, at, ms }
+local windLoop = false
+
+local function wind()
+    if windLoop then return end
+    windLoop = true
+    CreateThread(function()
+        while next(winding) do
+            local now = GetGameTimer()
+            for id, w in pairs(winding) do
+                if Rope.System.ropes[id] ~= w.rope then
+                    winding[id] = nil     -- gone, or built again from the server at its new length
+                else
+                    local x = math.min(1.0, (now - w.at) / w.ms)
+                    w.rope.linkLength = w.from + (w.to - w.from) * (x * x * (3.0 - 2.0 * x))
+                    if x >= 1.0 then winding[id] = nil end
+                end
+            end
+            Wait(0)
+        end
+        windLoop = false
+    end)
+end
+
+RegisterNetEvent('whip_rope:length', function(serverRopeId, link, seconds)
+    link, seconds = tonumber(link), tonumber(seconds) or 0
+    local rope = Rope.System.ropes[serverRopeId]
+    if not rope or not link or link <= 0 then return end
+    if seconds <= 0 then
+        winding[serverRopeId] = nil
+        rope.linkLength = link
+        return
+    end
+    winding[serverRopeId] = { rope = rope, from = rope.linkLength, to = link, at = GetGameTimer(), ms = seconds * 1000 }
+    wind()
+end)
+
 -- A resource's rope's rules changed (SetRopeRules)
 RegisterNetEvent('whip_rope:opts', function(serverRopeId, opts)
     local rope = Rope.System.ropes[serverRopeId]
