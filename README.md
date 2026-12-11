@@ -106,8 +106,8 @@ These need developer mode on (`/w`).
 
 ## For developers
 
-Other resources make and control ropes through `exports.whip_rope`: `CreateRope`, `SetRopeEnd`, `SetRopeRules`,
-`RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` and `GetRopeTension` (each end's pull in newtons)
+Other resources make and control ropes through `exports.whip_rope`: `CreateRope`, `SetRopeEnd`, `SetRopeLength` (a
+winch: taken in or let out over a time), `SetRopeRules`, `RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` and `GetRopeTension` (each end's pull in newtons)
 on the client. Events such as `whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)**
 and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
 
