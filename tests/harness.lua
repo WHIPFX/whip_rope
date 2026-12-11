@@ -466,7 +466,7 @@ H.root = ROOT
 local CLIENT = {
     'config.lua', 'shared/settings.lua',
     'client/state.lua', 'client/physics.lua', 'client/xpbd.lua', 'client/collision.lua', 'client/contact.lua',
-    'client/classic.lua', 'client/mesh.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
+    'client/classic.lua', 'client/mesh.lua', 'client/attach.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
     'client/drag.lua', 'client/keep.lua', 'client/ui.lua', 'client/main.lua', 'client/api.lua',
     'client/bench.lua',
 }

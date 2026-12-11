@@ -15,7 +15,12 @@
         locked = true     players can't grab, tie, put down, coil or hang off it; the resource moves it (SetRopeEnd)
         take = false      (unlocked) players can't pick its ends up or untie them
         hang = false      (unlocked) players can't hang off it
-        look = { model, modelNoShadow, thickness }   its own pieces (docs/whip_rope_seg.txt)
+        look = { model, modelNoShadow, thickness }   its own pieces (docs/whip_rope_seg.txt), as model hashes
+        attach = { { model, at, from, offset }, ... }   props riding on it, up to 8 (client/attach.lua): `model` (a
+                          hash or a name) sits `at` metres along the rope from `from` ('origin', the default, or
+                          'tail'), turned with the rope there (+Y along it toward the tail, X level, Z up) and moved
+                          by `offset` ({ x, y, z } in that frame). Drawn in every look; a model a game does not have
+                          is left out there.
         collide = { spacing = 1, vehicles = true, props = true }   world probing (default Config.WorldCollision)
         heldAt = { model, offset }   a held end sits at `offset` on the prop of `model` in that hand
         watch = { stretch = 0.35, holdMs = 250, broken = true }   raises ropeStretched and ropeEndBroken (below)
@@ -102,6 +107,9 @@ local function startOf(rope)
     return nil
 end
 
+--- The most props a rope carries (`attach`): each is a prop on every game near it, moved with the rope.
+local MAX_ATTACH = 8
+
 --- How a resource's rope behaves, from its spec: only what the games read.
 local function optsOf(spec)
     local o = {}
@@ -136,6 +144,20 @@ local function optsOf(spec)
     end
     local hard = tonumber(spec.maxStretch)
     if hard then o.maxStretch = math.max(0.0, math.min(2.0, hard)) end
+    if type(spec.attach) == 'table' then
+        local list = {}
+        for i = 1, math.min(#spec.attach, MAX_ATTACH) do
+            local a = spec.attach[i]
+            local m = type(a) == 'table' and a.model or nil
+            m = type(m) == 'number' and m or (type(m) == 'string' and m ~= '' and GetHashKey(m)) or nil
+            local at = type(a) == 'table' and tonumber(a.at) or nil
+            if m and at then
+                list[#list + 1] = { model = m, at = math.max(0.0, math.min(100.0, at)) + 0.0,
+                                    from = a.from == 'tail' and 'tail' or 'origin', offset = vec(a.offset) }
+            end
+        end
+        if #list > 0 then o.attach = list end
+    end
     return o
 end
 

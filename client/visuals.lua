@@ -214,6 +214,9 @@ function Rope.CreateRopeVisuals(rope, style)
             if prop then rope.props[#rope.props + 1] = prop end
         end
     end
+    -- The props riding on it (a resource's `attach`, client/attach.lua), in whichever look
+    Rope.Attach.Create(rope)
+    if rope.attached then Rope.Attach.Update(rope, RopePoints(rope)) end
     rope.lookStyle = style
     rope.lookReady = true
     return true
@@ -226,6 +229,7 @@ function Rope.DestroyRopeVisuals(rope)
     rope.propLastPos = {}
     Rope.Mesh.Delete(rope)
     Rope.Mesh.DeleteGta(rope)
+    Rope.Attach.Delete(rope)
     rope.lookReady = false
     rope.lookStyle = nil
 end
@@ -234,10 +238,13 @@ local MIN_MOVE_DIST_SQ = 0.02 * 0.02   -- under 2 cm a prop is not moved
 
 function Rope.UpdateRopeVisuals(rope)
     if not Config.Visuals.RenderProps or not rope.lookReady then return end
+    -- The props riding on it first, in every look (the points worked out once for both)
+    local points = rope.attached and RopePoints(rope) or nil
+    if points then Rope.Attach.Update(rope, points) end
     if rope.lookStyle == 'segments' then
-        return Rope.Mesh.Update(rope, RopePoints(rope))
+        return Rope.Mesh.Update(rope, points or RopePoints(rope))
     elseif rope.lookStyle == 'gta' or rope.lookStyle == 'gtawhip' then
-        return Rope.Mesh.UpdateGta(rope, RopePoints(rope))
+        return Rope.Mesh.UpdateGta(rope, points or RopePoints(rope))
     elseif rope.lookStyle == 'poly' then
         return   -- drawn every frame by client/main.lua
     end

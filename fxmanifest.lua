@@ -21,6 +21,7 @@ client_scripts {
     'client/contact.lua',      -- ropes against each other
     'client/classic.lua',      -- the three engines; Classic runs from client/classic/ (files, below)
     'client/mesh.lua',         -- the rope's model pieces, and GTA's own rope along them
+    'client/attach.lua',       -- props riding on a resource's rope (CreateRope's attach), in every look
     'client/visuals.lua',      -- the rope's look, and someone hanging off it
     'client/hang_ragdoll.lua', -- someone hanging off it as a ragdoll (Config.PlayerHang.Style)
     'client/interaction.lua',  -- making, grabbing, tying, untying and hanging

@@ -1200,6 +1200,70 @@ test('look_segments', function()
     check(next(H.objects) == nil, 'and taken away again')
 end)
 
+--- Props riding on a rope (client/attach.lua): on the rope at their distance along it, turned with it, in every look.
+test('look_attach', function()
+    -- every matrix a prop is given, kept: the harness only counts them
+    local placed = {}
+    local was = SetEntityMatrix
+    SetEntityMatrix = function(e, fx, fy, fz, rx, ry, rz, ux, uy, uz, x, y, z)
+        placed[e] = { f = vec(fx, fy, fz), r = vec(rx, ry, rz), u = vec(ux, uy, uz), at = vec(x, y, z) }
+        return was(e, fx, fy, fz, rx, ry, rz, ux, uy, uz, x, y, z)
+    end
+    local ok, err = pcall(function()
+        for _, style in ipairs({ 'segments', 'gta', 'poly', 'balls' }) do
+            H.reset()
+            H.config('xpbd')
+            Config.Visuals.Style = style
+            local rope = H.rope({ origin = { fixed = vec(0, 0, 5) }, tail = { fixed = vec(5, 0, 5) },
+                opts = { attach = { { model = 7001, at = 1.0, from = 'origin' },
+                                    { model = 7002, at = 0.5, from = 'tail', offset = { x = 0.0, y = 0.0, z = 0.1 } } } } })
+            local loaded = Rope.LoadLook()
+            local made = loaded and Rope.CreateRopeVisuals(rope, loaded)
+            H.run(1.0, 60)
+            Rope.UpdateRopeVisuals(rope)
+            local points = Rope.RopePoints(rope)
+            local total = 0.0
+            for k = 2, #points do total = total + #(points[k] - points[k - 1]) end
+            --- how far along the rope from its origin the point nearest `p` is
+            local function alongTo(p)
+                local best, bestS, s = math.huge, 0.0, 0.0
+                for k = 1, #points - 1 do
+                    local a, b = points[k], points[k + 1]
+                    local ab = b - a
+                    local len = #ab
+                    local t = math.max(0, math.min(1, ((p - a).x * ab.x + (p - a).y * ab.y + (p - a).z * ab.z) / math.max(1e-12, len * len)))
+                    local d = #(p - (a + ab * t))
+                    if d < best then best, bestS = d, s + len * t end
+                    s = s + len
+                end
+                return bestS, best
+            end
+            local attached = rope.attached or {}
+            check(made and #attached == 2, style .. ': both props made with the look')
+            for i, m in ipairs(attached) do
+                local mat = placed[m.prop]
+                check(mat ~= nil, style .. ': prop ' .. i .. ' placed')
+                if mat then
+                    local p = i == 2 and (mat.at - mat.u * 0.1) or mat.at
+                    local s, off = alongTo(p)
+                    local want = i == 1 and 1.0 or total - 0.5
+                    print(('  %s prop %d: %.3f m along (wanted %.3f), %.4f m off the line, its X %.3f off level'):format(
+                        style, i, s, want, off, math.abs(mat.r.z)))
+                    check(off < 0.005, style .. ': prop ' .. i .. ' sits on the rope')
+                    check(math.abs(s - want) < 0.02, style .. ': prop ' .. i .. ' at its distance along it')
+                    check(math.abs(#mat.f - 1) < 1e-6 and math.abs(#mat.r - 1) < 1e-6 and math.abs(#mat.u - 1) < 1e-6,
+                        style .. ': prop ' .. i .. ' turned, not stretched')
+                    check(math.abs(mat.r.z) < 0.05, style .. ': prop ' .. i .. "'s X lies level")
+                end
+            end
+            Rope.DestroyRopeVisuals(rope)
+            check(rope.attached == nil and next(H.objects) == nil, style .. ': taken away with the look')
+        end
+    end)
+    SetEntityMatrix = was
+    if not ok then error(err) end
+end)
+
 test('look_gtawhip', function()
     -- (Loaded afresh: the rope types registered are kept for a whole session, as the game keeps them)
     H.load()

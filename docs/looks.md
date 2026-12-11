@@ -56,6 +56,26 @@ The rope is drawn every frame from the rope pieces' own texture:
 A resource's rope in pieces of its own (a pump's hose) keeps its pieces under both entity-free looks, rather than being
 drawn in whip's rope texture.
 
+## Props riding on a rope (`attach`, client/attach.lua)
+
+A resource can hang props on its rope: a ratchet on a strap, a fitting on a hose, a tag (CreateRope's `attach`, up to
+8). Each sits `at` metres along the rope from its `from` end, on the rope's points as they are this frame, and turns with
+the piece it is on the way the rope pieces turn (+Y along the rope toward the tail, X level, Z up), then moves by its
+`offset` in that frame. So a prop made lying along +Y with its top up lies on a flat strap the way the strap lies.
+
+They are frozen, collision-free props on every game near the rope, made and taken away with its look, in every look:
+the game draws them, not the look. Each is one more entity, moved only when the rope moves (by 1 cm, or its way along
+the rope by 2 degrees), so a rope at rest costs nothing for them. A model a game does not have is left out there; an
+older whip_rope ignores `attach`, and the rope is drawn without them.
+
+```lua
+exports.whip_rope:CreateRope({
+    origin = { type = 'fixed', pos = eye }, tail = { type = 'vehicle', netId = netId, offset = point },
+    length = 1.2, locked = true,
+    attach = { { model = GetHashKey('my_ratchet'), at = 0.3, from = 'origin' } },
+})
+```
+
 ## Measured (tests/run.lua bench, harness only)
 
 The harness runs the real Lua with stand-in natives, so these are the Lua side of each look only (no native's own cost,
