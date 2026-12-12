@@ -445,8 +445,10 @@ local function refreshCars()
     for i = #list, n + 1, -1 do list[i] = nil end
 end
 
--- The cars near this rope now, { e, x, y, z, r2 } (r2: how near a node must be to look, squared), or nil
-local function carsNear(nodes)
+-- The cars near this rope now, { e, x, y, z, r2 } (r2: how near a node must be to look, squared), or nil. The list
+-- and its entries are the rope's own, filled again in place each step (rope.nearList, rope.nearPool): a rope beside
+-- cars makes no new table per car each step.
+local function carsNear(rope, nodes)
     refreshCars()
     local list = Cars.list
     if not list[1] then return nil end
@@ -461,7 +463,7 @@ local function carsNear(nodes)
         if p.y > maxY then maxY = p.y end
         if p.z > maxZ then maxZ = p.z end
     end
-    local near = nil
+    local near, pool, n = rope.nearList, rope.nearPool, 0
     for _, c in ipairs(list) do
         -- The cached spot may be 250 ms old: a car at 30 m/s is 7.5 m on
         local m = c.r + CAR_NEAR + 8.0
@@ -469,10 +471,19 @@ local function carsNear(nodes)
             and c.z > minZ - m and c.z < maxZ + m and DoesEntityExist(c.e) then
             local p = GetEntityCoords(c.e)
             local reach = c.r + CAR_NEAR
-            near = near or {}
-            near[#near + 1] = { e = c.e, x = p.x, y = p.y, z = p.z, r2 = reach * reach }
+            if not near then
+                near, pool = {}, {}
+                rope.nearList, rope.nearPool = near, pool
+            end
+            n = n + 1
+            local e = pool[n]
+            if not e then e = {}; pool[n] = e end
+            e.e, e.x, e.y, e.z, e.r2 = c.e, p.x, p.y, p.z, reach * reach
+            near[n] = e
         end
     end
+    if n == 0 or not near then return nil end
+    for i = #near, n + 1, -1 do near[i] = nil end
     return near
 end
 
@@ -484,20 +495,54 @@ local function looksAtCars(rope)
     return vehicles
 end
 
+-- Whether someone or a car moves, asked of the game once a frame however many resting ropes lie near them: every
+-- resting rope asks each frame (Rope.DisturbedNear), and ropes rest side by side (a car's tie-down straps).
+-- [entity] = true or false, for the frame `askedFrame` (Rope.Frame).
+local askedFrame, pedMoving, carMoving = -1, {}, {}
+
+--- The answers kept for this frame, the last frame's dropped.
+local function thisFrame()
+    if askedFrame == Rope.Frame then return end
+    askedFrame = Rope.Frame
+    for e in pairs(pedMoving) do pedMoving[e] = nil end
+    for e in pairs(carMoving) do carMoving[e] = nil end
+end
+
+--- Is this person there, alive, and moving or fallen?
+local function pedMoves(ped)
+    local moves = pedMoving[ped]
+    if moves == nil then
+        moves = (DoesEntityExist(ped) and not IsEntityDead(ped) and (GetEntitySpeed(ped) >= 0.3 or IsPedRagdoll(ped)))
+            and true or false
+        pedMoving[ped] = moves
+    end
+    return moves
+end
+
+--- Is this car there and moving?
+local function carMoves(veh)
+    local moves = carMoving[veh]
+    if moves == nil then
+        moves = (DoesEntityExist(veh) and GetEntitySpeed(veh) > 0.2) and true or false
+        carMoving[veh] = moves
+    end
+    return moves
+end
+
 --- Would anything move a rope at rest in `box` ({ x0, y0, z0, x1, y1, z1 })? Someone moving or fallen, a car moving
 --- (if it looks at cars) or an explosion near it, by the step's own margins. Answers what, or nil.
 ---@return string|nil
 function Rope.DisturbedNear(rope, box)
     if Rope.UseClassic() then return Rope.Classic.DisturbedNear(rope, box) end   -- (Classic engine)
     if Rope.System.recentExplosions[1] then return 'an explosion' end
+    thisFrame()
     local pi = Config.PlayerInteraction
     if pi.Enabled then
         refreshPedCache()
         local m = pi.Radius + 2.0 + 4.0
         for _, e in ipairs(Rope.PedCache.peds) do
             if e.x >= box[1] - m and e.x <= box[4] + m and e.y >= box[2] - m and e.y <= box[5] + m
-                and e.z >= box[3] - m and e.z <= box[6] + m and DoesEntityExist(e.ped) and not IsEntityDead(e.ped)
-                and (GetEntitySpeed(e.ped) >= 0.3 or IsPedRagdoll(e.ped)) then
+                and e.z >= box[3] - m and e.z <= box[6] + m and pedMoves(e.ped) then
                 return 'someone moving near it'
             end
         end
@@ -507,7 +552,7 @@ function Rope.DisturbedNear(rope, box)
         for _, c in ipairs(Cars.list) do
             local m = c.r + CAR_NEAR + 8.0
             if c.x > box[1] - m and c.x < box[4] + m and c.y > box[2] - m and c.y < box[5] + m
-                and c.z > box[3] - m and c.z < box[6] + m and DoesEntityExist(c.e) and GetEntitySpeed(c.e) > 0.2 then
+                and c.z > box[3] - m and c.z < box[6] + m and carMoves(c.e) then
                 return 'a car moving near it'
             end
         end
@@ -536,7 +581,7 @@ end
 
 -- Every loose node near a car, off it. `friction`: the ground's, kept per this step. node.onCar = the normal of the
 -- car's surface it touched last step (nil: none); node.carPlane = that surface as last probed, and where the node
--- and the car were then.
+-- and the car were then (nil: none; its table is node.carPlaneKept, filled again at the next probe).
 local function pushOffCars(nodes, near, dt, r, friction)
     local kept = Rope.KeptOver
     local slowKept, midKept = kept(0.3, r), kept(0.5, r)   -- (a near-still node's friction)
@@ -574,8 +619,12 @@ local function pushOffCars(nodes, near, dt, r, friction)
                             hit, at, n = true, hp, hn / #hn
                             local carNow = carAt(near, he)
                             if carNow then
-                                node.carPlane = { e = he, cx = carNow.x, cy = carNow.y, cz = carNow.z, p = to,
-                                                  at = at, n = n, steps = reuse }
+                                -- the node's own, filled again each time its surface is probed
+                                local plane = node.carPlaneKept or {}
+                                node.carPlaneKept = plane
+                                plane.e, plane.cx, plane.cy, plane.cz, plane.p = he, carNow.x, carNow.y, carNow.z, to
+                                plane.at, plane.n, plane.steps = at, n, reuse
+                                node.carPlane = plane
                             end
                         end
                     end
@@ -809,7 +858,7 @@ function Rope.ApplyWorldCollision(rope, dt)
 
     -- Cars first: a node's move this step is still from where the last step left it (the ground's friction below
     -- moves that start)
-    local near = vehicles and carsNear(nodes) or nil
+    local near = vehicles and carsNear(rope, nodes) or nil
     if near then
         pushOffCars(nodes, near, dt or REF_DT, r, wc.groundKept)
         rope.nearCars = true

@@ -79,12 +79,19 @@ local function hungFrom(rope)
     return false
 end
 
+-- Each end's field names, made once (a resting rope is looked at every frame): the rope's (Rope.EndKey) and, for
+-- what rope.rest keeps of it, Ref and At
+local KEY = Rope.EndKey
+local REST_KEY = {}
+for _, which in ipairs(ENDS) do REST_KEY[which] = { Ref = which .. 'Ref', At = which .. 'At' } end
+
 --- What an end is tied to (as Rope.AnchorThisFrame keys it): who holds it, where it is put down, or the car or prop.
 local function endRef(rope, which)
-    local t = rope[which .. 'Type']
-    if t == 'held' then return rope[which .. 'HeldBy'] end
-    if t == 'fixed' then return rope[which .. 'Position'] end
-    return rope[which .. 'Entity']
+    local K = KEY[which]
+    local t = rope[K.Type]
+    if t == 'held' then return rope[K.HeldBy] end
+    if t == 'fixed' then return rope[K.Position] end
+    return rope[K.Entity]
 end
 
 --- May this rope rest, as it is now? false and why not (kept as rope.restWhy: GetRopeState reads it).
@@ -122,10 +129,11 @@ local function beginRest(rope)
     local r = rope.rest or { box = {} }
     rope.rest = r
     for _, which in ipairs(ENDS) do
-        r[which .. 'Type'] = rope[which .. 'Type']
-        r[which .. 'Ref'] = endRef(rope, which)
-        r[which .. 'Offset'] = rope[which .. 'Offset']
-        r[which .. 'At'] = Rope.AnchorThisFrame(rope, which)
+        local K, R = KEY[which], REST_KEY[which]
+        r[K.Type] = rope[K.Type]
+        r[R.Ref] = endRef(rope, which)
+        r[K.Offset] = rope[K.Offset]
+        r[R.At] = Rope.AnchorThisFrame(rope, which)
     end
     boxOf(rope.nodes, 0.0, r.box)
     rope.resting = true
@@ -175,11 +183,11 @@ end
 local function stillResting(rope, boxes, count)
     local r = rope.rest
     for _, which in ipairs(ENDS) do
-        if rope[which .. 'Type'] ~= r[which .. 'Type'] or endRef(rope, which) ~= r[which .. 'Ref']
-            or rope[which .. 'Offset'] ~= r[which .. 'Offset'] then
+        local K, R = KEY[which], REST_KEY[which]
+        if rope[K.Type] ~= r[K.Type] or endRef(rope, which) ~= r[R.Ref] or rope[K.Offset] ~= r[K.Offset] then
             return false, 'an end held, tied or let go'
         end
-        local at, was = Rope.AnchorThisFrame(rope, which), r[which .. 'At']
+        local at, was = Rope.AnchorThisFrame(rope, which), r[R.At]
         if (at == nil) ~= (was == nil) or (at and #(at - was) > REST_ANCHOR) then return false, 'an end moved' end
     end
     if hungFrom(rope) then return false, 'someone hangs off it' end
@@ -243,6 +251,7 @@ CreateThread(function()
             Rope.Frame = Rope.Frame + 1
 
             -- Who sleeps, twice a second (where we are read only when a rope is due)
+            local partCost = WhipCost.start()
             local me
             local myId = Rope.MyServerId()
             for ropeKey, rope in pairs(ropes) do
@@ -262,9 +271,12 @@ CreateThread(function()
                     end
                 end
             end
+            WhipCost.stop('rope: frame, who sleeps', partCost)
 
             -- Ropes at rest: still, or woken by what could move them (A ROPE AT REST, above)
+            partCost = WhipCost.start()
             restCheck(ropes)
+            WhipCost.stop('rope: frame, the ropes at rest', partCost)
 
             -- The steps: the time since the last, once it is at least 1/MaxFps (every frame with no cap), in equal
             -- steps of 1/60 s at most, MAX_STEPS at most (a longer hitch drops its backlog)
@@ -327,8 +339,10 @@ CreateThread(function()
                     -- May it rest? Looked at every REST_LOOK_MS, as a look compares every node (Classic: every frame)
                     if now >= (rope.restLookAt or 0) or Rope.UseClassic() then
                         rope.restLookAt = now + REST_LOOK_MS
+                        cost = WhipCost.start()
                         ok, err = pcall(noteRest, rope, now)
                         if not ok then report(ropeKey, 'the rest check', err) end
+                        WhipCost.stop('rope: frame, may it rest', cost)
                     end
                 end
             end
