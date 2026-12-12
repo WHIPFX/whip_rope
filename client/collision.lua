@@ -784,6 +784,234 @@ local function betweenChecked(nodes, checkSpacing, anchors)
     end
 end
 
+--- The nodes a player on this rope hangs from (or climbs between): { [index] = true }, or nil.
+local function hangNodes(rope)
+    local id = rope.serverRopeId
+    if not id or next(Rope.HangingPlayers) == nil then return nil end
+    local out = nil
+    for _, h in pairs(Rope.HangingPlayers) do
+        if h.serverRopeId == id and h.nodeIndex then
+            out = out or {}
+            local i = math.floor(h.at or h.nodeIndex)
+            out[i], out[i + 1], out[h.nodeIndex] = true, true, true
+        end
+    end
+    return out
+end
+
+-- A link found clear is not looked at again until one of its nodes has moved this far (m): a rope nearly still casts
+-- next to nothing, and a link that was clear cuts no further than this into a corner
+local LINK_MOVED = 0.002
+-- An edge a link was found over is kept as a constraint (client/xpbd.lua) while the rope stays within EDGE_KEEP (m) of
+-- it, and no further than EDGE_ALONG along it from where it was found; the links are kept EDGE_R off it
+local EDGE_KEEP, EDGE_ALONG, EDGE_R = 0.3, 1.0, 0.04
+local MAX_EDGES = 8
+
+--- Moves `node` by `move`, short of anything in the way, and stops it there (a rope caught on an edge).
+local function nudge(node, move, gap, ignore)
+    local p = node.position
+    local len = #move
+    if len < 1e-6 then return end
+    local u = move / len
+    local hit, hp = SyncProbe(p.x, p.y, p.z, p.x + u.x * (len + gap), p.y + u.y * (len + gap), p.z + u.z * (len + gap),
+        wc.flags, ignore)
+    if hit then len = math.max(#(hp - p) - gap, 0.0) end
+    node.position = p + u * len
+    node.previousPosition = node.position
+    node.sweptAt = node.position
+end
+
+-- Two faces a link was found to cross make an edge only if they meet near where they were hit (within the link's
+-- length, at most EDGE_FAR m) and bulge out there (each hit behind the other's face, to EDGE_BULGE m): a rope over a
+-- ledge's corner. Hits on two things apart, or a rounded rim seen at two places, would make a line in the air that
+-- holds the rope up there.
+local EDGE_FAR, EDGE_BULGE = 0.6, 0.02
+
+--- Where the faces hit at `hp` (normal `hn`) and `hp2` (`hn2`) meet nearest `m`, if that is a real edge (EDGE_FAR,
+--- EDGE_BULGE) no further than `reach` from both hits; else nil.
+function Rope.LinkEdge(m, hp, hn, hp2, hn2, reach)
+    local g = hn.x * hn2.x + hn.y * hn2.y + hn.z * hn2.z
+    if g >= 0.95 then return nil end
+    local r1 = (hp.x - m.x) * hn.x + (hp.y - m.y) * hn.y + (hp.z - m.z) * hn.z
+    local r2 = (hp2.x - m.x) * hn2.x + (hp2.y - m.y) * hn2.y + (hp2.z - m.z) * hn2.z
+    local det = 1.0 - g * g
+    local edge = m + hn * ((r1 - g * r2) / det) + hn2 * ((r2 - g * r1) / det)
+    local far = math.min(reach, EDGE_FAR)
+    if #(edge - hp) > far or #(edge - hp2) > far then return nil end
+    local q1, q2 = hp2 - edge, hp - edge
+    if q1.x * hn.x + q1.y * hn.y + q1.z * hn.z > EDGE_BULGE then return nil end
+    if q2.x * hn2.x + q2.y * hn2.y + q2.z * hn2.z > EDGE_BULGE then return nil end
+    return edge
+end
+
+--- How far the link from node `i` passes from the edge line (`p`, `t`), and how far along the edge from `p`.
+local function linkToEdge(nodes, i, p, t)
+    local a, b = nodes[i].position, nodes[i + 1].position
+    local best, along = math.huge, 0.0
+    for k = 0, 4 do
+        local q = a + (b - a) * (k / 4) - p
+        local at = q.x * t.x + q.y * t.y + q.z * t.z
+        local off = #(q - t * at)
+        if off < best then best, along = off, at end
+    end
+    return best, along
+end
+
+--- An edge the link from node `i` was found over: kept (rope.edges) for the solver, or the one already kept moved there.
+local function addEdge(rope, nodes, i, at, n1, n2, d)
+    local t = vector3(n1.y * n2.z - n1.z * n2.y, n1.z * n2.x - n1.x * n2.z, n1.x * n2.y - n1.y * n2.x)
+    local tl = #t
+    if tl < 1e-3 then return end
+    t = t / tl
+    local edges = rope.edges or {}
+    for _, e in ipairs(edges) do
+        -- the same edge (the same faces, the point on its line)
+        local q = at - e.p
+        if math.abs(e.n1.x * n1.x + e.n1.y * n1.y + e.n1.z * n1.z) > 0.99
+            and #(q - e.t * (q.x * e.t.x + q.y * e.t.y + q.z * e.t.z)) < 0.05 then
+            e.i = i
+            return
+        end
+    end
+    if #edges >= MAX_EDGES then table.remove(edges, 1) end
+    edges[#edges + 1] = { i = i, p = at, t = t, n1 = n1, n2 = n2, d = d, r = EDGE_R }
+    rope.edges = edges
+end
+
+--- The edges kept for the solver follow the rope (the link nearest each, of the three about the last one), and go when
+--- it has left them.
+local function followEdges(rope, nodes)
+    local edges = rope.edges
+    if not edges then return end
+    for k = #edges, 1, -1 do
+        local e = edges[k]
+        local bestI, best, along = nil, math.huge, 0.0
+        for i = math.max(1, e.i - 1), math.min(#nodes - 1, e.i + 1) do
+            local off, at = linkToEdge(nodes, i, e.p, e.t)
+            if off < best then bestI, best, along = i, off, at end
+        end
+        if not bestI or best > EDGE_KEEP or math.abs(along) > EDGE_ALONG then
+            table.remove(edges, k)
+        else
+            e.i = bestI
+        end
+    end
+    if #edges == 0 then rope.edges = nil end
+end
+
+--- With the nodes (sweepNodes), the links between them: two nodes each clear of a building can still have the link
+--- between them cut through its corner (a rope over the edge of a ledge or a roof). A ray along the link, and back,
+--- finds the two faces; the node nearer their edge is put on that edge, `gap` out between the faces, and stopped there
+--- (the rope caught on it). With a node on the edge the links either side of it lie along the faces, so the rope rests
+--- there instead of being pushed off and pulled back each step. Over a thin wall (the faces look apart) the link is
+--- lifted over it instead. A pinned node stays: its neighbour goes.
+local function sweepLinks(rope, nodes, anchors, gap)
+    local up = vector3(0.0, 0.0, 1.0)
+    for i = 1, #nodes - 1 do
+        local na, nb = nodes[i], nodes[i + 1]
+        local a, b = na.position, nb.position
+        local seen = na.linkSeen
+        local moved = not seen or #(a - seen.a) > LINK_MOVED or #(b - seen.b) > LINK_MOVED
+        if moved and not (na.pinned and nb.pinned) then
+            local ignore = ignoreNear(anchors, a)
+            local hit, hp, hn = SyncProbe(a.x, a.y, a.z, b.x, b.y, b.z, wc.flags, ignore)
+            if hit then
+                na.linkSeen = nil
+                local hit2, hp2, hn2 = SyncProbe(b.x, b.y, b.z, a.x, a.y, a.z, wc.flags, ignore)
+                local m = (a + b) * 0.5
+                local d = hit2 and (hn + hn2) or hn
+                -- The point of the edge (where the two faces meet) nearest the link's middle, if they make one
+                local edge = hit2 and #d >= 0.3 and Rope.LinkEdge(m, hp, hn, hp2, hn2, #(b - a)) or nil
+                local node, to
+                if edge then
+                    d = d / #d
+                    addEdge(rope, nodes, i, edge, hn, hn2, d)
+                    -- The link moved out just enough to pass `gap` over the edge, shared by its two nodes as its
+                    -- point nearest the edge lies between them (a node put on the edge was a jump of a hand's width
+                    -- over a rounded rim, every time the link cut it again: the rope flailed there)
+                    local t = vector3(hn.y * hn2.z - hn.z * hn2.y, hn.z * hn2.x - hn.x * hn2.z, hn.x * hn2.y - hn.y * hn2.x)
+                    t = t / math.max(#t, 1e-6)
+                    local ab = b - a
+                    local q0 = a - edge
+                    local bb, bt = ab.x * ab.x + ab.y * ab.y + ab.z * ab.z, ab.x * t.x + ab.y * t.y + ab.z * t.z
+                    local den = bb - bt * bt
+                    local u = 0.5
+                    if den > 1e-9 then
+                        local qt = q0.x * t.x + q0.y * t.y + q0.z * t.z
+                        local qb = q0.x * ab.x + q0.y * ab.y + q0.z * ab.z
+                        u = math.max(0.0, math.min(1.0, (bt * qt - qb) / den))
+                    end
+                    local q = q0 + ab * u
+                    local perp = q - t * (q.x * t.x + q.y * t.y + q.z * t.z)
+                    local move = d * gap - perp
+                    if move.x * d.x + move.y * d.y + move.z * d.z > 0.0 then
+                        local ca, cb = 1.0 - u, u
+                        if na.pinned then ca = 0.0 end
+                        if nb.pinned then cb = 0.0 end
+                        local sum = ca * ca + cb * cb
+                        if sum > 1e-6 then
+                            if ca > 0.0 then nudge(na, move * (ca / sum), gap, ignore) end
+                            if cb > 0.0 then nudge(nb, move * (cb / sum), gap, ignore) end
+                        end
+                    end
+                else
+                    -- One face, two looking apart (a thin wall), or no real edge between them: the link lifted
+                    -- (the way its face looks)
+                    if #d < 0.3 then d = up else d = d / #d end
+                    node = nb.pinned and na or nb
+                    local other = node == na and nb or na
+                    to = node.position + d * (gap * (other.pinned and 2.0 or 1.0))
+                    if not other.pinned then nudge(other, d * gap, gap, ignore) end
+                    nudge(node, to - node.position, gap, ignore)
+                end
+            else
+                seen = seen or {}
+                seen.a, seen.b = a, b
+                na.linkSeen = seen
+            end
+        end
+    end
+end
+
+--- A resource's rope that asks for it (opts.collide.sweep): every loose node kept out of the map along its whole move
+--- this step. A ray from where the last step left it (outside) to where it is now, `clear` past it; a hit puts it back
+--- `clear` off the surface along the surface's normal, its speed into the surface taken out. Walls, the parapet a
+--- rope hangs over, a swing into the building: nothing tunnels in. The node a player hangs from keeps `hangClear`.
+local function sweepNodes(rope, nodes, anchors, own)
+    local clear = own.clear or wc.wallOffset
+    local hangClear = own.hangClear or clear
+    local hung = hangClear ~= clear and hangNodes(rope) or nil
+    for i = 1, #nodes do
+        local node = nodes[i]
+        local p, from = node.position, node.sweptAt
+        if not node.pinned and from then
+            local gap = hung and hung[i] and hangClear or clear
+            local dx, dy, dz = p.x - from.x, p.y - from.y, p.z - from.z
+            local d = math.sqrt(dx * dx + dy * dy + dz * dz)
+            if d > 0.001 then
+                local ux, uy, uz = dx / d, dy / d, dz / d
+                local hit, hp, hn = SyncProbe(from.x, from.y, from.z,
+                    p.x + ux * gap, p.y + uy * gap, p.z + uz * gap, wc.flags, ignoreNear(anchors, p))
+                if hit then
+                    -- Back along its own move to `gap` short of the surface (never past where it started): it stays
+                    -- on the side it came from, so a rope pulled across a thin ledge does not flip from face to face
+                    local back = #(hp - from) - gap
+                    if back > 0.0 then
+                        p = vector3(from.x + ux * back, from.y + uy * back, from.z + uz * back)
+                    else
+                        p = from
+                    end
+                    node.position = p
+                    node.previousPosition = p
+                end
+            end
+        end
+        node.sweptAt = node.position
+    end
+    followEdges(rope, nodes)
+    sweepLinks(rope, nodes, anchors, clear)
+end
+
 function Rope.ApplyWorldCollision(rope, dt)
     local cfg = Config.WorldCollision
     -- This step in 1/60 s steps: the speeds below (moves in a 1/60 s step) are scaled by it
@@ -836,4 +1064,5 @@ function Rope.ApplyWorldCollision(rope, dt)
 
     -- On the grid every node has read its own ground (above)
     if not wc.grid then betweenChecked(nodes, checkSpacing, anchors) end
+    if own and own.sweep then sweepNodes(rope, nodes, anchors, own) end
 end

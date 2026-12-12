@@ -25,7 +25,19 @@ local function holdText()
 end
 local function hangText()
     local letGo = Whip.core:KeyHint('Space', 'x')
-    return 'Hanging on a rope  |  ' .. (type(letGo) == 'string' and letGo or '[Space]') .. ' Let go'
+    local climb = ''
+    if Rope.Climb.Enabled() then
+        local keys = Whip.core:KeyHint('W/S', 'ls')
+        climb = (type(keys) == 'string' and keys or '[W/S]') .. ' Climb up or down  |  '
+        local stamina = Rope.Climb.Stamina()
+        -- in steps of 5, so the capsule is not redrawn for every metre
+        if stamina then climb = climb .. ('Stamina %d%%  |  '):format(math.floor(stamina / 5.0 + 0.5) * 5) end
+    end
+    if Rope.Swing.Enabled() then
+        local swing = Whip.core:KeyHint('Shift+WASD', 'ls')
+        climb = climb .. (type(swing) == 'string' and swing or '[Shift+WASD]') .. ' Swing  |  '
+    end
+    return 'Hanging on a rope  |  ' .. climb .. (type(letGo) == 'string' and letGo or '[Space]') .. ' Let go'
 end
 
 local up = false                  -- whip_core is up and has our wheel entries
@@ -125,7 +137,8 @@ local function maintainPrompts()
     end
     local me = GetEntityCoords(PlayerPedId())
     for ropeId, rope in pairs(Rope.System.ropes) do
-        if rope.serverRopeId and not (rope.opts and rope.opts.locked) then   -- a locked rope offers nothing
+        -- a locked rope offers nothing; one whose resource offers its own prompts (opts.noPrompts) neither
+        if rope.serverRopeId and not (rope.opts and (rope.opts.locked or rope.opts.noPrompts)) then
             local nodes = rope.nodes
             local o, t = nodes[1].position, nodes[#nodes].position
             local d = math.min(#(me - o), #(me - t), #(me - nodes[math.ceil(#nodes / 2)].position))
@@ -233,7 +246,8 @@ local function tick(withPrompts)
     Rope.CheckHeldEnds()
     local rope = Rope.MyHeld()
 
-    Rope.SetHoldingWalk(rope ~= nil)
+    local grip = Rope.Grip and Rope.Grip.Mine() and Config.Grip.HoldWalk ~= false
+    Rope.SetHoldingWalk(rope ~= nil or grip == true)
     if not up then return end
 
     local wantTie = rope ~= nil and rope.serverRopeId ~= nil
@@ -256,6 +270,9 @@ local function tick(withPrompts)
     local text = nil
     if Rope.IsPlayerHanging() then
         text = hangText()
+    elseif Rope.Grip.Mine() then
+        local letGo = Whip.core:KeyHint('X', 'b')
+        text = 'Holding the rope  |  ' .. (type(letGo) == 'string' and letGo or '[X]') .. ' Let go'
     elseif rope and not Rope.Coiling then
         text = holdText()
     end

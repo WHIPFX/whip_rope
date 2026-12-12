@@ -12,6 +12,21 @@ local dot, cross = Rope.Geo.dot, Rope.Geo.cross
 local WORLD_UP = vector3(0.0, 0.0, 1.0)
 local WORLD_X = vector3(1.0, 0.0, 0.0)
 
+local MAX_POINT = 1e5   -- m: past it a point is not somewhere in the world
+
+--- Every point a real place (no NaN, no infinity)? A matrix made from one can take the game down.
+local function allFinite(points)
+    for k = 1, #points do
+        local p = points[k]
+        local x, y, z = p.x, p.y, p.z
+        if x ~= x or y ~= y or z ~= z or math.abs(x) > MAX_POINT or math.abs(y) > MAX_POINT or math.abs(z) > MAX_POINT then
+            return false
+        end
+    end
+    return true
+end
+Rope.Mesh.AllFinite = allFinite
+
 --- A first "right" square to `t` and level (or along X for a rope hanging straight down).
 local function startRight(t)
     local r = cross(t, WORLD_UP)
@@ -144,7 +159,7 @@ function Rope.Mesh.UpdateGta(rope, points)
     local handle = rope.gtaRope
     if not handle then return end
     local count = GetRopeVertexCount(handle)
-    if not count or count < 2 then return end
+    if not count or count < 2 or not allFinite(points) then return end
     local cum = rope.gtaCum or {}
     cum[1] = 0.0
     for k = 2, #points do cum[k] = cum[k - 1] + #(points[k] - points[k - 1]) end
@@ -184,6 +199,14 @@ function Rope.Mesh.Update(rope, points)
         end
     end
     if not any then return end
+    -- A rope whose numbers went bad keeps its pieces where they were (the physics puts it right or it is reset)
+    if not allFinite(points) then
+        if not rope.badPointsSaid then
+            rope.badPointsSaid = true
+            print(('[whip_rope] rope %s: a point is not a number; its pieces are left where they were'):format(tostring(rope.id)))
+        end
+        return
+    end
     -- A rope with its own look keeps that look's thickness
     local look = rope.opts and rope.opts.look
     local thickness = look and (look.thickness or 1.0) or Config.Visuals.SegmentThickness or 1.0

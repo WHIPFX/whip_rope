@@ -317,6 +317,8 @@ end
 
 --- Hand a change in speed (m/s, world axes) to what an end is tied to.
 local function push(rope, which, entity, isVehicle, wx, wy, wz)
+    -- A push that is not a number (a rope whose numbers went bad), or on nothing, never reaches the game's physics
+    if wx ~= wx or wy ~= wy or wz ~= wz or not DoesEntityExist(entity) then return end
     local cpl = Config.Coupling
     -- ALONG THE GROUND for a car on its wheels: only GroundLift of an upward pull is kept, so it never
     -- lifts the wrong wheels — unless the rope is steep (a helicopter above), which lifts it properly
@@ -788,6 +790,8 @@ function Rope.StepBegin(rope, deltaTime)
     local cost = WhipCost.start()
     Rope.ApplyPlayerInteraction(rope, deltaTime)
     Rope.ApplyExplosionInteraction(rope, deltaTime)
+    Rope.Swing.Push(rope, deltaTime)
+    Rope.Grip.PinClassic(rope)
     ApplyHangingNodeForces(rope, deltaTime)
     WhipCost.stop('rope: step, people + explosions', cost)
 

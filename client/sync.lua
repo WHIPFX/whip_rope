@@ -122,7 +122,13 @@ RegisterNetEvent('whip_rope:spawned', function(data)
 end)
 
 RegisterNetEvent('whip_rope:despawned', function(serverRopeId)
+    Rope.Grip.ForgetRope(serverRopeId)
     Rope.DeleteRope(serverRopeId)
+end)
+
+-- Someone grips a rope anywhere along it (0: lets go; ours refused)
+RegisterNetEvent('whip_rope:gripped', function(serverId, serverRopeId, nodeIndex)
+    Rope.Grip.Heard(tonumber(serverId), tonumber(serverRopeId), tonumber(nodeIndex))
 end)
 
 -- An end (or both) changed: sent to every game, the one that did it too
@@ -203,8 +209,9 @@ end)
 -- HANGING
 -- ============================================================================
 
-RegisterNetEvent('whip_rope:hung', function(serverId, serverRopeId, nodeIndex)
-    serverId, nodeIndex = tonumber(serverId), tonumber(nodeIndex)
+-- `at`: where along the rope they have climbed to (a server from before climbing sends none: at their node)
+RegisterNetEvent('whip_rope:hung', function(serverId, serverRopeId, nodeIndex, at, steady)
+    serverId, nodeIndex, at = tonumber(serverId), tonumber(nodeIndex), tonumber(at)
     if not serverId or not nodeIndex then return end
     -- Our own hang was set when we did it
     if serverId == Rope.MyServerId() then return end
@@ -212,9 +219,30 @@ RegisterNetEvent('whip_rope:hung', function(serverId, serverRopeId, nodeIndex)
     if not rope or not rope.nodes[nodeIndex] then return end
 
     Rope.ForgetHanging(serverId)   -- a hang somewhere else before: that one ends
-    Rope.HangingPlayers[serverId] = { serverRopeId = serverRopeId, nodeIndex = nodeIndex }
+    if not at or at ~= at or math.floor(at + 0.5) ~= nodeIndex then at = nodeIndex + 0.0 end
+    local ped = Rope.PedOf(serverId)
+    Rope.HangingPlayers[serverId] = { serverRopeId = serverRopeId, nodeIndex = nodeIndex, at = at,
+        heading = ped and Rope.Climb.Facing(GetEntityCoords(ped), rope.nodes[nodeIndex].position, GetEntityHeading(ped)) }
+    if steady == true then Rope.Climb.Steady(Rope.HangingPlayers[serverId]) end
     Rope.SetHangingNodeMass(rope.nodes[nodeIndex])
     Rope.EnsureClone(serverId)
+end)
+
+-- Someone swings on the rope they hang off: this way (x, y), or 0, 0 as they stop
+RegisterNetEvent('whip_rope:hangSwung', function(serverId, x, y)
+    serverId, x, y = tonumber(serverId), tonumber(x), tonumber(y)
+    local hangData = serverId and Rope.HangingPlayers[serverId]
+    if not hangData or not x or not y or x ~= x or y ~= y then return end
+    Rope.Swing.Heard(serverId, hangData, x, y)
+end)
+
+-- Someone climbed along the rope they hang off; or the server refused our own climb, and has us here
+RegisterNetEvent('whip_rope:hangMoved', function(serverId, at)
+    serverId, at = tonumber(serverId), tonumber(at)
+    local hangData = serverId and Rope.HangingPlayers[serverId]
+    local rope = hangData and Rope.System.ropes[hangData.serverRopeId]
+    if not rope or not at or at ~= at then return end
+    Rope.Climb.Heard(serverId, hangData, rope, at)
 end)
 
 -- Someone let go (or the server ended our hang)
