@@ -13,7 +13,8 @@
         player = source   the player it is for: their game builds it first, and their nearness keeps it simulated
         kind = 'hose'     a tag of the resource's own
         locked = true     players can't grab, tie, put down, coil or hang off it; the resource moves it (SetRopeEnd)
-        take = false      (unlocked) players can't pick its ends up or untie them
+        take = false      (unlocked) players can't pick its ends up or untie them; 'tail' or 'origin': only that end
+        prompts = false   whip_rope puts up no prompts of its own on it (its ends, Hang): the resource offers its own
         hang = false      (unlocked) players can't hang off it
         look = { model, modelNoShadow, thickness }   its own pieces (docs/whip_rope_seg.txt), as model hashes
         attach = { { model, at, from, offset }, ... }   props riding on it, up to 8 (client/attach.lua): `model` (a
@@ -21,7 +22,13 @@
                           'tail'), turned with the rope there (+Y along it toward the tail, X level, Z up) and moved
                           by `offset` ({ x, y, z } in that frame). Drawn in every look; a model a game does not have
                           is left out there.
+        samples = 3       points drawn per gap between nodes along a smooth curve (default
+                          Config.Visuals.SplineSamplesPerSegment): a rope seen up close, climbed or held, has no
+                          straight pieces with corners between them; each costs a piece more per gap
         collide = { spacing = 1, vehicles = true, props = true }   world probing (default Config.WorldCollision)
+                    + sweep = true, clear = 0.1, hangClear = 0.35: every node is kept out of the map along its whole
+                      move (no tunnelling into walls, however fast it swings), `clear` m off the surface, and the
+                      node a player hangs from `hangClear` m (their body)
         heldAt = { model, offset }   a held end sits at `offset` on the prop of `model` in that hand
         watch = { stretch = 0.35, holdMs = 250, broken = true }   raises ropeStretched and ropeEndBroken (below)
         maxStretch = 0.2  a hard length 20% past its own; left out, the rope is elastic
@@ -45,6 +52,7 @@
       GetRopeEndEntity(id, which)   the car or prop that end is tied to on this game, or false and why
       GetRopeTension(id), GetRopeState(id), GetRopeNode(id, index)   how hard it pulls, its state, where a node is
       HangOnRope(id, node?), LetGoOfRope(), GetHangState()   this player hangs off it, lets go, and their hang state
+      ClimbRope(dir)                this player climbs the rope they hang off: 1 up, -1 down, 0 their own keys again
 ]]
 
 local WHICH = { origin = true, tail = true }
@@ -118,7 +126,10 @@ local function optsOf(spec)
     local o = {}
     o.locked = spec.locked == true or nil
     -- Unlocked: whether players may pick its ends up (or untie them) and hang off it
-    o.noTake = spec.take == false or nil
+    -- take = 'tail' | 'origin': only that end may be picked up (noTake names the other); false: neither
+    if spec.take == 'tail' then o.noTake = 'origin' elseif spec.take == 'origin' then o.noTake = 'tail'
+    else o.noTake = spec.take == false or nil end
+    o.noPrompts = spec.prompts == false or nil
     o.noHang = spec.hang == false or nil
     if type(spec.look) == 'table' then
         o.look = {
@@ -127,12 +138,17 @@ local function optsOf(spec)
             thickness = tonumber(spec.look.thickness),
         }
     end
+    local samples = tonumber(spec.samples)
+    if samples then o.samples = math.max(1, math.min(math.floor(samples), 4)) end
     if type(spec.collide) == 'table' then
         local vehicles, props = spec.collide.vehicles, spec.collide.props
         if vehicles ~= nil then vehicles = vehicles == true end
         if props ~= nil then props = props == true end
+        local clear, hangClear = tonumber(spec.collide.clear), tonumber(spec.collide.hangClear)
         o.collide = { spacing = math.max(1, math.floor(tonumber(spec.collide.spacing) or 2)), vehicles = vehicles,
-                      props = props }
+                      props = props, sweep = spec.collide.sweep == true or nil,
+                      clear = clear and math.max(0.0, math.min(clear, 1.0)) or nil,
+                      hangClear = hangClear and math.max(0.0, math.min(hangClear, 1.0)) or nil }
     end
     if type(spec.heldAt) == 'table' and spec.heldAt.model then
         local m = spec.heldAt.model
@@ -245,7 +261,9 @@ function Ropes.setRules(id, rules, resource)
     if type(rules) ~= 'table' then return false, 'rules is { take?, hang?, stretch? }' end
     local o = rope.opts or {}
     rope.opts = o
-    if rules.take ~= nil then o.noTake = rules.take == false or nil end
+    if rules.take == 'tail' then o.noTake = 'origin'
+    elseif rules.take == 'origin' then o.noTake = 'tail'
+    elseif rules.take ~= nil then o.noTake = rules.take == false or nil end
     if rules.hang ~= nil then o.noHang = rules.hang == false or nil end
     if rules.stretch == false then
         if o.watch then o.watch.stretch = nil end

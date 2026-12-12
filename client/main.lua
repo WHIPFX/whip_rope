@@ -320,8 +320,9 @@ CreateThread(function()
                         WhipCost.stop('rope: frame, length limit', cost)
                     end
                     local cost = WhipCost.start()
-                    ok, err = pcall(Rope.UpdateRopeVisuals, rope)
-                    if ok then ok, err = pcall(Rope.UpdateHangingVisuals, rope) end
+                    -- Who hangs on it first, so the rope is drawn through their hands where they are now
+                    ok, err = pcall(Rope.UpdateHangingVisuals, rope)
+                    if ok then ok, err = pcall(Rope.UpdateRopeVisuals, rope) end
                     if not ok then report(ropeKey, 'drawing it', err) end
                     WhipCost.stop('rope: frame, drawing', cost)
                     -- May it rest? Looked at every REST_LOOK_MS, as a look compares every node (Classic: every frame)
@@ -456,4 +457,66 @@ AddEventHandler('onResourceStop', function(resourceName)
         Rope.System.ropes[ropeKey] = nil
     end
     Rope.ReleaseLookModels()
+end)
+
+-- Another resource stopping takes its streamed models with it, while its ropes stay here until the server's word that
+-- they are gone arrives. A rope drawn in that resource's own pieces would be left drawing a model unloaded under it,
+-- which takes the game down: its look goes now, and stays gone.
+AddEventHandler('onClientResourceStop', function(res)
+    if res == GetCurrentResourceName() then return end
+    for _, rope in pairs(Rope.System.ropes) do
+        if rope.resource == res then
+            rope.ownerStopped = true
+            Rope.DestroyRopeVisuals(rope)
+        end
+    end
+    Rope.Census('stop ' .. res)
+end)
+
+-- ============================================================================
+-- THE CENSUS (Config.LogCensus)
+-- ============================================================================
+-- One line in the client log of what whip_rope has alive, so a crash's log shows the state before it.
+
+local function countHandles(list, n)
+    local live, dead = 0, 0
+    for _, e in ipairs(list or {}) do
+        if DoesEntityExist(e) then live = live + 1 else dead = dead + 1 end
+    end
+    return n.live + live, n.dead + dead
+end
+
+--- Print the census now (`why`: what happened).
+function Rope.Census(why)
+    if (Config.LogCensus or 0) <= 0 then return end
+    local ropes, owned, gta, poly, bad = 0, 0, 0, 0, 0
+    local pieces = { live = 0, dead = 0 }
+    local balls = { live = 0, dead = 0 }
+    for _, rope in pairs(Rope.System.ropes) do
+        ropes = ropes + 1
+        if rope.resource then owned = owned + 1 end
+        pieces.live, pieces.dead = countHandles(rope.segments, pieces)
+        balls.live, balls.dead = countHandles(rope.props, balls)
+        if rope.gtaRope then gta = gta + 1 end
+        if rope.lookStyle == 'poly' then poly = poly + 1 end
+        if rope.badPointsSaid then bad = bad + 1 end
+    end
+    local clones, stale, anchors = 0, 0, 0
+    for _, c in pairs(Rope.Clones) do
+        clones = clones + 1
+        if not DoesEntityExist(c.ped) then stale = stale + 1 end
+        if c.climb and c.climb.anchor and DoesEntityExist(c.climb.anchor) then anchors = anchors + 1 end
+        if c.rig and c.rig.anchor and DoesEntityExist(c.rig.anchor) then anchors = anchors + 1 end
+    end
+    print(('[whip_rope] census (%s): ropes %d (%d of resources), pieces %d (+%d gone), balls %d (+%d gone), gta %d, poly %d, bad points %d, stand-ins %d (%d gone), anchors %d, hanging %s, gripping %s')
+        :format(why, ropes, owned, pieces.live, pieces.dead, balls.live, balls.dead, gta, poly, bad, clones, stale,
+            anchors, Rope.IsPlayerHanging() and 'yes' or 'no', Rope.Grip and Rope.Grip.Mine() and 'yes' or 'no'))
+end
+
+CreateThread(function()
+    while true do
+        local every = Config.LogCensus or 0
+        Wait(every > 0 and every * 1000 or 30000)
+        if every > 0 then Rope.Census('every ' .. every .. ' s') end
+    end
 end)

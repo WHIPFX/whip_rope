@@ -230,6 +230,7 @@ end
 
 local function busyReason()
     if Rope.IsPlayerHanging() then return 'Let go of the rope first' end
+    if Rope.Grip and Rope.Grip.Mine() then return 'Let go of the rope first' end
     if Rope.MyHeld() then return 'Your hands are full' end
     if IsPedInAnyVehicle(PlayerPedId(), false) then return 'Get out of the vehicle first' end
     return nil
@@ -240,7 +241,8 @@ function Rope.CanTakeEnd(ropeId, which)
     local rope = Rope.System.ropes[ropeId]
     if not rope then return false end
     if rope[which .. 'Type'] == 'held' then return false end
-    if rope.opts and rope.opts.noTake then return false end
+    local noTake = rope.opts and rope.opts.noTake
+    if noTake == true or noTake == which then return false end
     if not Config.Rules.AnyoneCanHandle and rope.ownerServerId ~= Rope.MyServerId() then return false end
     -- Tied to a car only one game has: only that player can untie it
     if rope[which .. 'Type'] == 'vehicle' and not rope[which .. 'NetId']
@@ -254,7 +256,8 @@ function Rope.TakeEnd(ropeId, which)
     local why = busyReason()
     if why then Notify(why, 'error') return false end
     if rope[which .. 'Type'] == 'held' then Notify('Someone is holding that end', 'error') return false end
-    if rope.opts and rope.opts.noTake then Notify("That rope can't be picked up", 'error') return false end
+    local noTake = rope.opts and rope.opts.noTake
+    if noTake == true or noTake == which then Notify("That rope can't be picked up", 'error') return false end
 
     Rope.ApplyEnd(rope, which, { type = 'held', heldBy = Rope.MyServerId() })
     TriggerServerEvent('whip_rope:take', rope.serverRopeId, which)
@@ -462,12 +465,55 @@ function Rope.CanHang(ropeId)
     return Rope.GetNearestRopeNode(GetEntityCoords(PlayerPedId()), ropeId) ~= nil
 end
 
---- Hang off the rope from the node nearest the player, or from `atNode` (2 .. last but one). true, or false and why.
-function Rope.HangOnRope(ropeId, atNode)
+--- In the air (PlayerHang.AirGrab): the node nearest the hands at `pos` on a rope that may be hung from, within
+--- Radius, taken hold of. true, or false and why.
+function Rope.AirGrab(pos)
+    local A = Config.PlayerHang.AirGrab
+    if not (Config.PlayerHang.Enabled and A and A.Enabled) then return false, 'grabbing in the air is off' end
+    if busyReason() then return false, busyReason() end
+    local hands = vector3(pos.x, pos.y, pos.z + (A.HandsUp or 0.5))
+    local best, key, index = A.Radius or 1.4, nil, nil
+    for ropeKey, rope in pairs(Rope.System.ropes) do
+        if rope.serverRopeId and not (rope.opts and (rope.opts.locked or rope.opts.noHang)) then
+            for i = 2, #rope.nodes - 1 do
+                local d = #(hands - rope.nodes[i].position)
+                if d < best then best, key, index = d, ropeKey, i end
+            end
+        end
+    end
+    if not key then return false, 'no rope in reach' end
+    return Rope.HangOnRope(key, index)
+end
+
+--- The node to hang from at `i`'s place: `i`, or further from the one tied or held end the rope runs to, so the rope
+--- between that end and where the body is is at least as long as the way between them. A hand may have walked the rope
+--- a little past its length (Config.Grip.LeashSlack); hung from the stretched node, the stretch would fling the body.
+--- With both ends tied there is no further: `i`.
+function Rope.UnstretchedNode(rope, i)
+    local nodes = rope.nodes
+    local n = #nodes
+    local first, last = nodes[1].pinned, nodes[n].pinned
+    if first == last then return i end
+    local link = Rope.LinkLength(rope)
+    local at = nodes[i].position
+    if first then
+        local need = math.ceil(#(at - nodes[1].position) / link - 1e-6) + 1
+        return math.min(math.max(i, need), n - 1)
+    end
+    local need = n - math.ceil(#(at - nodes[n].position) / link - 1e-6)
+    return math.max(math.min(i, need), 2)
+end
+
+--- Hang off the rope from the node nearest the player, or from `atNode` (2 .. last but one). `opts.steady`: taken
+--- hold of calmly (stepping onto it from a ledge, not jumping at it), so the body starts in the climbing pose rather
+--- than as its Style (`false`: as its Style even with Config.PlayerHang.Steady). true, or false and why.
+function Rope.HangOnRope(ropeId, atNode, opts)
     if not Config.PlayerHang.Enabled then return false, 'hanging is off' end
     local rope = Rope.System.ropes[ropeId]
     if not rope then return false, 'no such rope here' end
     if rope.opts and (rope.opts.locked or rope.opts.noHang) then return false, 'that rope may not be hung from' end
+    -- From holding it to hanging off it: the grip ends here (the server ends it with the hang)
+    if Rope.Grip.Mine() then Rope.Grip.Release(false) end
     local why = busyReason()
     if why then Notify(why, 'error') return false, why end
     local nodeIndex
@@ -479,16 +525,23 @@ function Rope.HangOnRope(ropeId, atNode)
         nodeIndex = nearest
     end
     if not nodeIndex then Notify('Stand closer to the rope', 'error') return false, 'too far from the rope' end
+    nodeIndex = Rope.UnstretchedNode(rope, nodeIndex)
 
     local me = Rope.MyServerId()
-    Rope.HangingPlayers[me] = { serverRopeId = rope.serverRopeId, nodeIndex = nodeIndex }
+    local ped = PlayerPedId()
+    -- `heading`: turned to the rope from where they stand, for the body as it climbs
+    Rope.HangingPlayers[me] = { serverRopeId = rope.serverRopeId, nodeIndex = nodeIndex, at = nodeIndex + 0.0,
+        heading = Rope.Climb.Facing(GetEntityCoords(ped), rope.nodes[nodeIndex].position, GetEntityHeading(ped)) }
+    -- Steady unless told (Config.PlayerHang.Steady: every hang starts so, both hands on the rope)
+    local said = type(opts) == 'table' and opts.steady or nil
+    local steady = Rope.Climb.Enabled() and (said == true or (said == nil and Config.PlayerHang.Steady == true))
+    if steady then Rope.Climb.Steady(Rope.HangingPlayers[me]) end
     -- main.lua's let-go (jump) waits half a second from here
     Rope.HangStartedAt = GetGameTimer()
     Rope.SetHangingNodeMass(rope.nodes[nodeIndex])
-    local ped = PlayerPedId()
     -- Ragdoll style: our own ped is the body on the rope; animation style: a stand-in
     HangPedOn(ped, (Config.PlayerHang.Style or 'ragdoll') == 'ragdoll')
-    TriggerServerEvent('whip_rope:hang', rope.serverRopeId, nodeIndex)
+    TriggerServerEvent('whip_rope:hang', rope.serverRopeId, nodeIndex, steady)
     -- Our stand-in is made in its own thread: it waits for its model, and this runs in the prompt's callback
     Rope.EnsureClone(me)
     return true
@@ -503,8 +556,25 @@ function Rope.DetachPlayerFromRope(tellServer)
 
     local rope = Rope.System.ropes[hangData.serverRopeId]
     if rope then Rope.ResetNodeMass(rope.nodes[hangData.nodeIndex]) end
+    local ped = PlayerPedId()
+    local own = Rope.HangOwnBody
+    DebugPrint('[hang] letting go of rope', hangData.serverRopeId, ('at %.2f%s'):format(hangData.at or hangData.nodeIndex,
+        hangData.climbing and ', climbing' or ''))
     Rope.DeletePlayerClone(me)
-    HangPedOff(PlayerPedId())
+    -- Our own ped was the body: whatever still ties it (a rig or a climb's anchor that outlived its body) is undone
+    if own and IsEntityAttached(ped) then
+        DebugPrint('[hang] our ped was still tied to something after its body was let go: untied')
+        DetachEntity(ped, true, true)
+    end
+    HangPedOff(ped)
+    Rope.Climb.Ended(hangData)
+    Rope.Swing.Ended(hangData)
+    if Config.Debug or Rope.DebugShown then
+        DebugPrint(('[hang] let go: ragdoll %s, tied %s, solid %s, in the climb loop %s'):format(
+            tostring(IsPedRagdoll(ped) and true or false), tostring(IsEntityAttached(ped) and true or false),
+            tostring(not GetEntityCollisionDisabled(ped)),
+            tostring(IsEntityPlayingAnim(ped, Rope.CLIMB_ANIM_DICT, Rope.CLIMB_ANIM_NAME, 3) and true or false)))
+    end
 
     if tellServer ~= false then TriggerServerEvent('whip_rope:unhang') end
     return true
@@ -637,12 +707,13 @@ function Rope.AddRopeFromServer(data)
     Rope.SettleRope(rope)
     Rope.System.ropes[id] = rope
     Rope.EnsureRopeProps(rope)
+    if Rope.Census then Rope.Census('rope ' .. tostring(id) .. ' made') end
     return rope
 end
 
 --- Draw the rope once its look has loaded, in its own thread. The watchdog retries ropes not drawn yet.
 function Rope.EnsureRopeProps(rope)
-    if not Config.Visuals.RenderProps or rope.lookReady or rope.propsLoading then return end
+    if not Config.Visuals.RenderProps or rope.lookReady or rope.propsLoading or rope.ownerStopped then return end
     rope.propsLoading = true
     CreateThread(function()
         for _ = 1, 3 do
@@ -657,7 +728,7 @@ function Rope.EnsureRopeProps(rope)
             -- Its own pieces load first (client/api.lua), and the props riding on it in any look (client/attach.lua)
             if style == 'segments' then Rope.LoadOwnLook(rope) end
             Rope.Attach.Load(rope)
-            if Rope.System.ropes[rope.id] ~= rope or rope.lookReady then break end
+            if Rope.System.ropes[rope.id] ~= rope or rope.lookReady or rope.ownerStopped then break end
             if generation == Rope.LookGeneration() then
                 Rope.CreateRopeVisuals(rope, style)
                 break
@@ -667,22 +738,119 @@ function Rope.EnsureRopeProps(rope)
     end)
 end
 
--- From `top`, nodes hanging straight down to the ground and then lying along it, away along `dir`. Never below the
--- ground. `flags`: what the collision check sees (Rope.WorldFlags).
+-- Laying a free end out (Rope.SettleRope): from the tied top it falls straight down. Landing on a ledge at least
+-- `fell` m below where it last fell from, it goes on over that ledge's nearest edge (the ground beyond it more than
+-- `drop` m lower, looked for within `reach` m in `ways` directions) and down again, `past` m out from the edge, so a
+-- rope hung down a stepped building is never laid into it; on the ground at last it lies along the way asked for,
+-- turned from a wall. Tied on a ledge's top within `lip` m of its edge (a hook caught on a roof's edge), it goes over
+-- that edge first, never back across the roof. A rope tied on the ground (it falls nowhere, no edge that near) lies
+-- along the ground as it always did.
+local DRAPE = { fell = 1.0, drop = 1.0, reach = 4.0, step = 0.25, ways = 12, past = 0.2, ledges = 8, depth = 60.0,
+    lip = 1.0 }
+
+--- The first solid straight down from `z`, or nil.
+local function downTo(x, y, z, flags)
+    local hit, hitPos = Rope.SyncProbe(x, y, z, x, y, z - DRAPE.depth, flags, 0)
+    return hit and hitPos.z or nil
+end
+
+--- How far `at` sees along `w` (level) before a wall, up to `reach`.
+local function clearAlong(at, w, reach, flags)
+    local hit, hitPos = Rope.SyncProbe(at.x, at.y, at.z, at.x + w.x * reach, at.y + w.y * reach, at.z, flags, 0)
+    if not hit then return reach end
+    return #vector3(hitPos.x - at.x, hitPos.y - at.y, 0.0)
+end
+
+--- The nearest edge of the ledge `at` lies on (its top `floorZ`): the way to it (level, length 1) and how far, or nil.
+--- Of two as near, the one nearer `prefer`.
+local function ledgeEdge(at, floorZ, prefer, flags)
+    local best, bestD, bestDot = nil, nil, nil
+    local look = vector3(at.x, at.y, floorZ + 0.15)
+    for k = 0, DRAPE.ways - 1 do
+        local a = k * 2.0 * math.pi / DRAPE.ways
+        local w = vector3(math.cos(a), math.sin(a), 0.0)
+        local limit = clearAlong(look, w, DRAPE.reach, flags) - 0.05
+        local function falls(d)
+            local z = downTo(at.x + w.x * d, at.y + w.y * d, look.z, flags)
+            return not z or z < floorZ - DRAPE.drop
+        end
+        local d = DRAPE.step
+        while d <= limit and not (bestD and d > bestD + 1e-6) do
+            if falls(d) then
+                -- Between the last step on the ledge and this one, to a few cm
+                local lo, hi = d - DRAPE.step, d
+                for _ = 1, 4 do
+                    local mid = (lo + hi) * 0.5
+                    if falls(mid) then hi = mid else lo = mid end
+                end
+                local dot = w.x * prefer.x + w.y * prefer.y
+                if not bestD or hi < bestD - 1e-6 or dot > bestDot then best, bestD, bestDot = w, hi, dot end
+                break
+            end
+            d = d + DRAPE.step
+        end
+    end
+    return best, bestD
+end
+
+--- The way to lie along the ground from `at`: `prefer`, or the nearest way to it with room for `want` m (else the
+--- way with the most room), and how far that way goes before a wall.
+local function lieWay(at, prefer, want, flags)
+    local look = vector3(at.x, at.y, at.z + 0.1)
+    local base = math.atan(prefer.y, prefer.x)
+    local most, mostRoom = prefer, -1.0
+    for k = 0, DRAPE.ways do
+        -- prefer, then 30 degrees either side of it, then 60...
+        local turn = math.ceil(k / 2) * (2.0 * math.pi / DRAPE.ways) * (k % 2 == 0 and 1 or -1)
+        local w = vector3(math.cos(base + turn), math.sin(base + turn), 0.0)
+        local room = clearAlong(look, w, want, flags) - (Config.WorldCollision.WallOffset or 0.06)
+        if room >= want - 1e-3 then return w, want end
+        if room > mostRoom then most, mostRoom = w, room end
+    end
+    return most, math.max(mostRoom, 0.05)
+end
+
+--- From `top`, `n` nodes `seg` apart down to the ground (over the ledges on the way) and then along it, away along
+--- `dir`. `flags`: what the collision check sees (Rope.WorldFlags).
 local function hangFrom(top, n, seg, dir, flags)
-    local hit, hitPos = Rope.SyncProbe(top.x, top.y, top.z + 0.5, top.x, top.y, top.z - 60.0, flags, 0)
-    local floor = (hit and hitPos.z or (top.z - 1000.0)) + (Config.WorldCollision.GroundOffset or 0.05)
-    local out = {}
+    local offset = Config.WorldCollision.GroundOffset or 0.05
+    local total = (n - 1) * seg
+    -- The path it hangs along: straight down, over each ledge's edge, down again
+    local path = { top }
     local p = top
+    local floorZ = downTo(top.x, top.y, top.z + 0.5, flags) or (top.z - 1000.0)
+    for k = 1, DRAPE.ledges do
+        local fell = p.z - (floorZ + offset)
+        p = vector3(p.x, p.y, floorZ + offset)
+        path[#path + 1] = p
+        local first = k == 1 and fell < DRAPE.fell
+        if fell < DRAPE.fell and not first then break end
+        local w, edge = ledgeEdge(p, floorZ, dir, flags)
+        if not w or (first and edge > DRAPE.lip) then break end
+        p = p + w * (edge + DRAPE.past)
+        path[#path + 1] = p
+        floorZ = downTo(p.x, p.y, p.z, flags) or (p.z - 1000.0)
+    end
+    -- What is left lies along the ground: there and back between `p` and a wall, if one is in the way
+    local hung = 0.0
+    for i = 2, #path do hung = hung + #(path[i] - path[i - 1]) end
+    local way, room = lieWay(p, dir, math.max(total - hung, 0.0), flags)
+
+    local out = {}
+    local k, walked = 2, 0.0   -- the path's piece we are on (from path[k - 1]), and its length to there
     for i = 1, n do
-        out[i] = p
-        if p.z - seg >= floor then
-            p = p - vector3(0, 0, seg)
+        local s = (i - 1) * seg
+        while k <= #path and s > walked + #(path[k] - path[k - 1]) do
+            walked = walked + #(path[k] - path[k - 1])
+            k = k + 1
+        end
+        if k <= #path then
+            local a, b = path[k - 1], path[k]
+            local len = #(b - a)
+            out[i] = len > 1e-6 and a + (b - a) * ((s - walked) / len) or a
         else
-            -- Down to the ground, and the rest of this segment along it
-            local drop = math.max(p.z - floor, 0.0)
-            local along = math.sqrt(math.max(seg * seg - drop * drop, 0.0))
-            p = vector3(p.x + dir.x * along, p.y + dir.y * along, floor)
+            local m = (s - hung) % (2.0 * room)
+            out[i] = p + way * (m <= room and m or 2.0 * room - m)
         end
     end
     return out
@@ -699,7 +867,9 @@ function Rope.SettleRope(rope)
     if not (a and b) then
         local top = a or b or nodes[1].position
         local me = GetEntityCoords(PlayerPedId())
+        -- Away from whoever made it (tied it there and stands behind it); from below (a hook thrown up), toward them
         local d = vector3(top.x - me.x, top.y - me.y, 0.0)
+        if me.z < top.z - DRAPE.fell then d = -d end
         local len = #d
         line = hangFrom(top, n, Rope.LinkLength(rope), len > 0.1 and d / len or vector3(0.0, 1.0, 0.0),
             Rope.WorldFlags(rope))
@@ -718,6 +888,8 @@ function Rope.SettleRope(rope)
         nodes[i].ground = nil
     end
     rope.prevEndpointDist, rope.rateTime, rope.endpointRate = nil, nil, 0.0
+    -- The edges it lay over (client/collision.lua) are found again where it lies now
+    rope.edges = nil
     rope.originLastCoupleType, rope.tailLastCoupleType = nil, nil
     rope.originSmoothedForce, rope.tailSmoothedForce = 0, 0
     -- No stored spring carried over
@@ -734,6 +906,7 @@ function Rope.DeleteRope(ropeKey)
     Rope.DestroyRopeVisuals(rope)
     Rope.System.ropes[ropeKey] = nil
     if Rope.UI.OnRopeRemoved then Rope.UI.OnRopeRemoved(ropeKey) end
+    if Rope.Census then Rope.Census('rope ' .. tostring(ropeKey) .. ' gone') end
     return true
 end
 
@@ -851,5 +1024,25 @@ CreateThread(function()
             local ok, err = pcall(watch)
             if not ok then print(('[whip_rope] the rope watchdog failed: %s'):format(tostring(err))) end
         end
+    end
+end)
+
+-- In the air near a rope: the interact key takes hold (Rope.AirGrab). Looked at every frame only while in the air.
+CreateThread(function()
+    while true do
+        local wait = 250
+        local A = Config.PlayerHang.AirGrab
+        if A and A.Enabled and Config.PlayerHang.Enabled and next(Rope.System.ropes) ~= nil
+            and not Rope.IsPlayerHanging() then
+            local ped = PlayerPedId()
+            if IsEntityInAir(ped) and not IsPedInAnyVehicle(ped, false) then
+                wait = 0
+                if IsControlJustPressed(0, A.Key or 38) then
+                    local ok, err = pcall(Rope.AirGrab, GetEntityCoords(ped))
+                    if not ok then print(('[whip_rope] grabbing in the air failed: %s'):format(tostring(err))) end
+                end
+            end
+        end
+        Wait(wait)
     end
 end)

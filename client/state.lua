@@ -33,7 +33,9 @@ Rope = {
         recentExplosions = {},   -- { { position, time }, ... }
     },
 
-    -- Who hangs off which rope: [serverId] = { serverRopeId, nodeIndex }
+    -- Who hangs off which rope: [serverId] = { serverRopeId, nodeIndex, at }. `at`: where along the rope, in nodes
+    -- (2.5: halfway between nodes 2 and 3); `nodeIndex` the node nearest it, which takes their weight. Climbing
+    -- moves `at` (client/climb.lua).
     HangingPlayers = {},
 
     -- s: how late this game sees the other end of a rope two games move: [serverRopeId] = s (client/keep.lua)
@@ -152,6 +154,17 @@ function Rope.EndNode(rope, which)
     return which == 'origin' and rope.nodes[1] or rope.nodes[#rope.nodes]
 end
 
+--- Where on the rope someone hangs: the point `at` along it, between two nodes (their node, with no `at`). nil when
+--- the rope has no such node.
+function Rope.HangPoint(rope, hangData)
+    local at = hangData.at or hangData.nodeIndex
+    local i = math.floor(at)
+    local a, b = rope.nodes[i], rope.nodes[i + 1]
+    if not a then return nil end
+    if not b or at == i then return a.position end
+    return a.position + (b.position - a.position) * (at - i)
+end
+
 function Rope.OtherEnd(which)
     return which == 'origin' and 'tail' or 'origin'
 end
@@ -173,8 +186,9 @@ function Rope.MyServerId()
     return cachedServerId
 end
 
+--- A line in F8 with Config.Debug, or for yourself while /ropedebug's overlay is up.
 function Rope.Util.DebugPrint(...)
-    if Config.Debug then
+    if Config.Debug or Rope.DebugShown then
         print('[whip_rope]', ...)
     end
 end

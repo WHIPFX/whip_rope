@@ -1452,6 +1452,1372 @@ test('classic_is_mains_code', function()
 end)
 
 -- ============================================================================
+-- Climbing a rope you hang off (client/climb.lua), and the server's check of it (server/main.lua)
+-- ============================================================================
+
+local FORWARD, BACK = 32, 33   -- the controls a climb reads
+
+--- `sid` hanging off node `index` of `rope`, as Rope.HangOnRope and whip_rope:hung leave it.
+local function hangOn(rope, sid, index)
+    local hang = { serverRopeId = rope.serverRopeId, nodeIndex = index, at = index + 0.0 }
+    Rope.HangingPlayers[sid] = hang
+    Rope.SetHangingNodeMass(rope.nodes[index])
+    return hang
+end
+
+--- A rope whose nodes are put where `at(i)` says, and never stepped.
+local function laidRope(count, link, at)
+    return H.rope({ count = count, link = link, layout = function(i) return at(i) end })
+end
+
+--- `seconds` of frames at 60 fps with no physics: the clock, then fn().
+local function frames(seconds, fn)
+    local W = H.world
+    for _ = 1, math.floor(seconds * 60 + 0.5) do
+        W.frameDt = 1 / 60
+        W.ms = W.ms + 1000.0 / 60
+        fn()
+    end
+end
+
+--- How far along the rope from `a` to `b` (node units), as its links lie now (m).
+local function alongRope(rope, a, b)
+    if a > b then a, b = b, a end
+    local metres = 0.0
+    for i = math.floor(a), math.ceil(b) - 1 do
+        local len = #(rope.nodes[i + 1].position - rope.nodes[i].position)
+        metres = metres + len * (math.min(b, i + 1) - math.max(a, i))
+    end
+    return metres
+end
+
+local function eventsNamed(name)
+    local out = {}
+    for _, e in ipairs(H.events) do if e.name == name then out[#out + 1] = e end end
+    return out
+end
+
+test('climb_hang_point', function()
+    H.reset()
+    H.config('xpbd')
+    local rope = laidRope(8, 0.5, function(i) return vec(i * 0.3, 0, 10 - i * 0.4) end)
+    local p = Rope.HangPoint(rope, { nodeIndex = 3 })
+    check(p == rope.nodes[3].position, 'a hang with no `at` is at its node')
+    p = Rope.HangPoint(rope, { nodeIndex = 3, at = 3.25 })
+    check(math.abs(p.x - 3.25 * 0.3) < 1e-9 and math.abs(p.z - (10 - 3.25 * 0.4)) < 1e-9,
+        'at 3.25 it is a quarter of the way from node 3 to node 4')
+    p = Rope.HangPoint(rope, { nodeIndex = 7, at = 7.0 })
+    check(p == rope.nodes[7].position, 'on a node it is that node')
+    check(Rope.HangPoint(rope, { nodeIndex = 20, at = 20.0 }) == nil, 'no such node: nil')
+    check(Rope.Climb.Clamp(rope, 1.2) == 2 and Rope.Climb.Clamp(rope, 7.9) == 7, 'never onto an end: node 2 to the last but one')
+end)
+
+test('climb_way', function()
+    H.reset()
+    H.config('xpbd')
+    local Way = Rope.Climb.Way
+    -- Rising towards the tail, and towards the origin
+    local rising = laidRope(10, 0.25, function(i) return vec(i * 0.2, 0, 5 + i * 0.15) end)
+    check(Way(rising, 5.0, 1, 0.0) == 1 and Way(rising, 5.0, -1, 0.0) == -1, 'up is towards the tail where the rope rises that way')
+    local falling = laidRope(10, 0.25, function(i) return vec(i * 0.2, 0, 9 - i * 0.15) end)
+    check(Way(falling, 5.3, 1, 0.0) == -1 and Way(falling, 5.3, -1, 0.0) == 1, 'and towards the origin where it rises that way')
+    -- Hanging straight down from its origin, whichever way they look
+    local plumb = laidRope(10, 0.25, function(i) return vec(0, 0, 10 - i * 0.25) end)
+    check(Way(plumb, 4.6, 1, 0.0) == -1 and Way(plumb, 4.6, 1, 180.0) == -1, 'up a rope hanging straight down is towards its origin')
+    -- Level along +x: up is the way they look (heading 270 looks along +x, 90 along -x)
+    local level = laidRope(10, 0.25, function(i) return vec(i * 0.25, 0, 5) end)
+    check(Way(level, 5.0, 1, 270.0) == 1 and Way(level, 5.0, 1, 90.0) == -1, 'on a level rope forward goes the way they look')
+    check(Way(level, 5.0, -1, 270.0) == -1, 'and back the other way')
+    -- Their own dip (the nodes either side of theirs as high as each other) is level too
+    local dip = laidRope(10, 0.25, function(i) return vec(i * 0.25, 0, 5 + math.abs(i - 5) * 0.2) end)
+    check(Way(dip, 5.2, 1, 270.0) == 1 and Way(dip, 4.8, 1, 90.0) == -1, 'at the bottom of their own dip it is the way they look')
+end)
+
+test('climb_advance', function()
+    H.reset()
+    H.config('xpbd')
+    local Advance = Rope.Climb.Advance
+    local rope = laidRope(12, 0.25, function(i) return vec(i * 0.25, 0, 5) end)
+    check(math.abs(Advance(rope, 4.0, 1, 0.5) - 6.0) < 1e-9, 'half a metre along 25 cm links is two nodes')
+    check(math.abs(Advance(rope, 4.5, -1, 0.125) - 4.0) < 1e-9, 'and back the same')
+    check(Advance(rope, 10.5, 1, 5.0) == 11 and Advance(rope, 2.5, -1, 5.0) == 2, 'it stops at the last node before an end')
+    check(Advance(rope, 11.0, 1, 1.0) == 11 and Advance(rope, 2.0, -1, 1.0) == 2, 'and stays there')
+    -- Links pulled long are climbed at their length; links squeezed short never as more than a third faster in nodes
+    local long = laidRope(12, 0.25, function(i) return vec(i * 0.5, 0, 5) end)
+    check(math.abs(Advance(long, 4.0, 1, 0.5) - 5.0) < 1e-9, 'a link stretched to twice its length takes twice as long')
+    local short = laidRope(12, 0.25, function(i) return vec(i * 0.01, 0, 5) end)
+    local got = Advance(short, 4.0, 1, 0.6) - 4.0
+    print(('  0.6 m along squeezed links: %s nodes (at their own length %s)'):format(fmt(got), fmt(0.6 / 0.25)))
+    check(got <= 0.6 / 0.25 / 0.75 + 1e-9, 'squeezed links are never climbed faster than the server allows')
+end)
+
+test('climb_weight_moves', function()
+    -- Verlet: the node nearest them is the heavy one, and only a change of node touches a mass
+    H.reset()
+    H.config('verlet')
+    local rope = laidRope(12, 0.25, function(i) return vec(i * 0.25, 0, 5) end)
+    local heavy, light = Config.PlayerHang.SolverMass, Config.Physics.DefaultNodeMass
+    local hang = hangOn(rope, 42, 5)
+    local sets, wasSet = 0, Rope.SetHangingNodeMass
+    Rope.SetHangingNodeMass = function(node) sets = sets + 1; return wasSet(node) end
+    check(Rope.Climb.SetAt(rope, hang, 5.4) == false and hang.nodeIndex == 5 and sets == 0, 'nearer node 5: nothing weighed anew')
+    check(Rope.Climb.SetAt(rope, hang, 5.6) == true and hang.nodeIndex == 6 and sets == 1, 'past halfway: node 6 has them')
+    check(rope.nodes[6].mass == heavy and rope.nodes[5].mass == light, 'node 6 is the heavy one, node 5 an ordinary node again')
+    -- Two on one node: the one who climbs away leaves the other's weight there
+    local other = hangOn(rope, 43, 6)
+    Rope.Climb.SetAt(rope, hang, 7.0)
+    check(rope.nodes[6].mass == heavy and rope.nodes[7].mass == heavy and other.nodeIndex == 6,
+        'a node someone else still hangs from keeps its weight')
+    Rope.SetHangingNodeMass = wasSet
+
+    -- XPBD: someone between two nodes weighs on both, as one player in all
+    H.reset()
+    H.config('xpbd')
+    rope = H.rope({ origin = { fixed = vec(0, 0, 6) }, tail = { fixed = vec(5, 0, 6) } })
+    local mid = math.floor(#rope.nodes / 2)
+    Rope.HangingPlayers[42] = { serverRopeId = rope.serverRopeId, nodeIndex = mid, at = mid + 0.4 }
+    H.run(6.0, 60)
+    local held, n = 0.0, 0
+    H.run(2.0, 60, function()
+        held = held - (rope.originPullDir.z * rope.originTension + rope.tailPullDir.z * rope.tailTension)
+        n = n + 1
+    end)
+    local w = (Config.Xpbd.HangMass + (#rope.nodes - 2) * Config.Xpbd.RopeMass * Rope.LinkLength(rope)) * G
+    print(('  xpbd, between two nodes: posts hold %s N of %s N'):format(fmt(held / n), fmt(w)))
+    check(math.abs(held / n - w) / w < 0.05, 'xpbd: between two nodes the posts hold one player and the rope within 5%')
+    check(H.finite(rope), 'xpbd: finite')
+end)
+
+test('climb_keys', function()
+    H.reset()
+    H.config('xpbd', { ['PlayerHang.Climb.HoldPose'] = false, ['PlayerHang.Climb.Stamina'] = false })
+    local W = H.world
+    local me = W.mySid
+    local link = 0.25
+    -- Hanging straight down from its origin: up is towards node 1
+    local rope = laidRope(25, link, function(i) return vec(0, 0, 12 - i * link) end)
+    local hang = hangOn(rope, me, 12)
+    local function tick() Rope.Climb.Update(me, hang, rope) end
+
+    -- Forward already down as they took hold: nothing until it is let go and pressed again
+    H.keys[FORWARD] = true
+    frames(0.5, tick)
+    check(hang.at == 12 and not hang.climbing, 'a key held as they took hold does not climb')
+    H.keys[FORWARD] = nil
+    frames(0.1, tick)
+    H.keys[FORWARD] = true
+    frames(1.0, tick)
+    local climbed = (12 - hang.at) * link
+    print(('  up for 1 s: %s m (UpSpeed %s)'):format(fmt(climbed), fmt(Config.PlayerHang.Climb.UpSpeed)))
+    check(math.abs(climbed - Config.PlayerHang.Climb.UpSpeed) < 0.02, 'forward climbs up the rope at UpSpeed')
+    check(hang.climbing == true and math.abs(hang.speed - Config.PlayerHang.Climb.UpSpeed) < 1e-6, 'its body climbs, at that pace')
+    check(hang.nodeIndex == math.floor(hang.at + 0.5), 'the node nearest them has their weight')
+    local sent = eventsNamed('whip_rope:hangMove')
+    check(#sent >= 4 and #sent <= 6, 'the server is told every SendMs while it moves (' .. #sent .. ' in 1 s)')
+
+    -- Let go of the key: told once more where it stopped, and the body settles after SettleMs
+    H.keys[FORWARD] = nil
+    frames(0.5, tick)
+    local after = eventsNamed('whip_rope:hangMove')
+    check(#after == #sent + 1 and after[#after].args[2] == hang.at and after[#after].args[1] == rope.serverRopeId,
+        'and once more where it stops')
+    check(hang.climbing == true and hang.speed == 0.0, 'still under SettleMs: the body keeps its climb')
+    frames(0.6, tick)
+    check(hang.climbing == false, 'still for SettleMs: the body goes back to how it hung')
+    local told = eventsNamed('whip_rope:climbing')
+    check(#told == 2 and told[1].args[1] == true and told[2].args[1] == false and told[1].local_,
+        'whip_rope:climbing said so on this game: true, then false')
+
+    -- Back goes down, faster; ClimbRope climbs without the keys; neither goes onto an end
+    local from = hang.at
+    H.keys[BACK] = true
+    frames(1.0, tick)
+    H.keys[BACK] = nil
+    check(math.abs((hang.at - from) * link - Config.PlayerHang.Climb.DownSpeed) < 0.03, 'back climbs down at DownSpeed')
+    check(Rope.Climb.Drive(1) == true, 'ClimbRope(1) is taken while hanging')
+    frames(20.0, tick)
+    check(hang.at == 2 and hang.nodeIndex == 2, 'a climb stops at node 2')
+    Rope.Climb.Drive(-1)
+    frames(20.0, tick)
+    check(hang.at == #rope.nodes - 1, 'and at the last node but one')
+    Rope.Climb.Drive(0)
+
+    -- The server refused a climb: back where it has us, and not sent again
+    local before = #eventsNamed('whip_rope:hangMove')
+    Rope.Climb.Heard(me, hang, rope, 9.5)
+    frames(0.3, tick)
+    check(hang.at == 9.5 and hang.nodeIndex == 10 and #eventsNamed('whip_rope:hangMove') == before,
+        'refused by the server: put where it has us, and nothing sent back')
+
+    -- Climbing turned off, or let go: no climb
+    Config.PlayerHang.Climb.Enabled = false
+    H.keys[FORWARD] = true
+    frames(0.5, tick)
+    check(hang.at == 9.5, 'Climb.Enabled off: the keys do nothing')
+    H.keys[FORWARD] = nil
+    Rope.HangingPlayers[me] = nil
+    check(Rope.Climb.Drive(1) == false, 'ClimbRope answers false when not hanging')
+end)
+
+test('climb_remote_eases', function()
+    for _, engine in ipairs({ 'verlet', 'xpbd' }) do
+        H.reset()
+        H.config(engine, { ['PlayerHang.Climb.HoldPose'] = false, ['PlayerHang.Climb.Stamina'] = false })
+        local climb = Config.PlayerHang.Climb
+        local fastest = math.max(climb.UpSpeed, climb.DownSpeed)
+        local rope = H.rope({ origin = { fixed = vec(0, 0, 8) }, tail = { fixed = vec(5, 0, 8) } })
+        local link = Rope.LinkLength(rope)
+        local hang = hangOn(rope, 42, 6)
+        local sets, wasSet = 0, Rope.SetHangingNodeMass
+        Rope.SetHangingNodeMass = function(node) sets = sets + 1; return wasSet(node) end
+        H.run(4.0, 60)
+
+        -- Someone climbing at UpSpeed, their place heard every SendMs: eased after them with no stop and go
+        local theirs, nextSend = 6.0, 0.0
+        local top, least, most, jump, nodeChanges, frameCount = 0.0, math.huge, 0.0, 0.0, 0, 0
+        H.run(3.0, 60, function(t)
+            theirs = math.min(theirs + climb.UpSpeed / 60 / link, 16.0)
+            if t >= nextSend then
+                nextSend = t + climb.SendMs / 1000.0
+                Rope.Climb.Heard(42, hang, rope, theirs)
+            end
+            local was, wasNode = hang.at, hang.nodeIndex
+            Rope.Climb.Update(42, hang, rope)
+            local speed = alongRope(rope, was, hang.at) * 60
+            top = math.max(top, speed)
+            jump = math.max(jump, math.abs(hang.at - was))
+            if hang.nodeIndex ~= wasNode then nodeChanges = nodeChanges + 1 end
+            frameCount = frameCount + 1
+            if t > 4.0 + 1.0 and t < 4.0 + 2.5 then least, most = math.min(least, speed), math.max(most, speed) end
+        end)
+        print(('  %-7s following a climb: %s..%s m/s once under way (their %s), fastest %s, %d node changes in %d frames, %s nodes behind'):format(
+            engine, fmt(least), fmt(most), fmt(climb.UpSpeed), fmt(top), nodeChanges, frameCount, fmt(theirs - hang.at)))
+        check(top <= fastest * 1.001 + 1e-6, engine .. ': never eased faster than the fastest climb')
+        check(least > climb.UpSpeed * 0.5 and most < climb.UpSpeed * 1.5, engine .. ': a steady climb is followed steadily (no stop and go)')
+        check(jump * link < fastest / 60 * 1.5, engine .. ': no jump along the rope in one frame')
+        check(theirs - hang.at < 1.5, engine .. ': within a node and a half of where they are')
+        check(sets == nodeChanges and nodeChanges < frameCount / 5,
+            engine .. ': the rope is weighed anew only when the nearest node changes')
+        check(hang.climbing == true, engine .. ': their body climbs here too')
+        check(H.finite(rope), engine .. ': finite')
+
+        -- Told somewhere far along at once (a late joiner's catch-up, a server's correction): still no faster
+        Rope.Climb.Heard(42, hang, rope, 6.0)
+        top = 0.0
+        local overshoot = false
+        H.run(4.0, 60, function()
+            local was = hang.at
+            Rope.Climb.Update(42, hang, rope)
+            top = math.max(top, alongRope(rope, was, hang.at) * 60)
+            if hang.at < 6.0 or hang.at > was then overshoot = true end
+        end)
+        check(top <= fastest * 1.001 + 1e-6, engine .. ': a far place is climbed to, never jumped to (' .. fmt(top) .. ' m/s)')
+        check(hang.at == 6.0 and hang.target == nil and not overshoot, engine .. ': it arrives, without overshooting')
+        H.run(1.5, 60, function() Rope.Climb.Update(42, hang, rope) end)
+        check(hang.climbing == false, engine .. ': and settles once still')
+        if engine == 'xpbd' then
+            check(H.length(rope) / H.natural(rope) - 1 < Config.Xpbd.HardStretch + 0.01, 'xpbd: never past the hard stretch')
+        end
+        Rope.SetHangingNodeMass = wasSet
+    end
+end)
+
+--- The natives a hanging body uses, stood in for and counted for one test: calls[name] = its last arguments,
+--- counts[name] = how often; which entity is tied to which (tiedTo), what is solid (solid[entity]), whether the climb
+--- loop plays (world.playing, or world.startsLoop: it starts the frame after it is asked for). done() puts back
+--- what was there.
+local function bodyNatives()
+    local calls, counts, was, stood = {}, {}, {}, {}
+    local world = { tiedTo = {}, solid = {}, playing = false, startsLoop = false, pedPuts = 0 }
+    local function stand(name, fn)
+        stood[#stood + 1] = name
+        was[name] = rawget(_G, name)
+        _G[name] = function(...)
+            calls[name] = { ... }
+            counts[name] = (counts[name] or 0) + 1
+            if fn then return fn(...) end
+        end
+    end
+    for _, name in ipairs({ 'CreateNmMessage', 'GivePedNmMessage', 'ClearPedTasksImmediately', 'ClearPedTasks',
+        'SetPedCanRagdoll', 'RequestAnimDict', 'RequestModel', 'SetEntityHeading', 'SetEntityRotation', 'SetEntityAnimSpeed',
+        'SetEntityLocallyVisible', 'SetLocalPlayerVisibleLocally', 'SetPedToRagdoll', 'ResetPedRagdollTimer' }) do
+        stand(name)
+    end
+    stand('DoesAnimDictExist', function() return true end)
+    stand('HasAnimDictLoaded', function() return true end)
+    -- The loop's clock (0..1), set by the rope's files: world.step is the last frame's move, in loops a second
+    world.animT, world.step = 0.0, 0.0
+    stand('GetAnimDuration', function() return 40 / 30 end)
+    stand('GetEntityAnimCurrentTime', function() return world.animT end)
+    stand('SetEntityAnimCurrentTime', function(_, _, _, t)
+        local d = t - world.animT
+        if d > 0.5 then d = d - 1.0 elseif d < -0.5 then d = d + 1.0 end
+        world.step = d * (40 / 30) / H.world.frameDt
+        world.animT = t
+    end)
+    -- The climb loop only (the hang loop of an animation's stand-in is never playing here)
+    local function loop(dict) return dict == Rope.CLIMB_ANIM_DICT end
+    stand('IsEntityPlayingAnim', function(_, dict) return loop(dict) and world.playing end)
+    stand('TaskPlayAnim', function(_, dict) if loop(dict) and world.startsLoop then world.asked = true end end)
+    stand('StopAnimTask', function(_, dict) if loop(dict) then world.playing, world.asked = false, nil end end)
+    stand('SetEntityCoordsNoOffset', function(e) if e == H.world.pedId then world.pedPuts = world.pedPuts + 1 end end)
+    stand('SetEntityCollision', function(e, on) world.solid[e] = on == true end)
+    stand('GetEntityCollisionDisabled', function(e) return world.solid[e] == false end)
+    stand('AttachEntityToEntity', function(e, to) world.tiedTo[e] = to end)
+    stand('AttachEntityToEntityPhysically', function(e, to) world.tiedTo[e] = to end)
+    stand('DetachEntity', function(e) world.tiedTo[e] = nil end)
+    stand('IsEntityAttachedToEntity', function(e, to) return world.tiedTo[e] == to end)
+    stand('IsEntityAttached', function(e) return world.tiedTo[e] ~= nil end)
+    stand('GetPedBoneCoords', function(e) return GetEntityCoords(world.tiedTo[e] or e) end)
+    --- A frame of the game's own: a loop asked for starts
+    function world.frame()
+        if world.asked then world.playing, world.asked = true, nil end
+    end
+    function world.done()
+        for _, name in ipairs(stood) do _G[name] = was[name] end
+    end
+    return calls, counts, world
+end
+
+--- How many objects the rope's files have made and not deleted (the anchors bodies hang from and climb on).
+local function objectsLeft()
+    local n = 0
+    for _ in pairs(H.objects) do n = n + 1 end
+    return n
+end
+
+test('climb_body', function()
+    H.reset()
+    H.config('xpbd', { ['PlayerHang.Climb.HoldPose'] = false, ['PlayerHang.Climb.Stamina'] = false })
+    local W = H.world
+    local me, ped = W.mySid, W.pedId
+    local calls, counts, world = bodyNatives()
+
+    local rope = laidRope(25, 0.25, function(i) return vec(0, 0, 12 - i * 0.25) end)
+    local hang = hangOn(rope, me, 12)
+    hang.heading, hang.keysFree = 0.0, true   -- facing +y
+    -- Our own body on the rope as a ragdoll (its rig a stand-in: never tied, so nothing is kept each frame)
+    local rig = { ped = ped, anchor = -1 }
+    local body = { ped = ped, realPed = ped, own = true, rig = rig, rigging = true }
+    Rope.Clones[me], Rope.HangOwnBody = body, true
+    world.startsLoop = true
+    local function tick() world.step = 0.0; Rope.UpdateHangingVisuals(rope); world.frame() end
+
+    H.keys[FORWARD] = true
+    frames(0.2, tick)
+    check(hang.climbing == true and body.climb == nil and body.rig == rig, 'climbing while its rig is being made: the rig is left to finish')
+    body.rigging = nil
+    local objects = objectsLeft()
+    frames(0.5, tick)
+    check(body.climb ~= nil and body.rig == nil, 'then the rig is taken down whole, and the body climbs')
+    local anchor = body.climb.anchor
+    check(anchor and objectsLeft() == objects + 1 and world.tiedTo[ped] == anchor, 'tied to an anchor of its own')
+    local p = Rope.HangPoint(rope, hang)
+    local put, tie = calls.SetEntityCoordsNoOffset, calls.AttachEntityToEntity
+    check(put and put[1] == anchor and math.abs(put[2] - p.x) < 1e-6 and math.abs(put[3] - p.y) < 1e-6
+        and math.abs(put[4] - p.z) < 1e-6, 'the anchor where it hangs on the rope')
+    check(tie and tie[4] == 0.0 and tie[5] == -0.25 and tie[6] == -0.66,
+        'its hips 0.66 m under there, the rope 0.25 m in front of them')
+    check(world.pedPuts == 0, 'the body itself is never put anywhere (that ends its tasks): only its anchor moves')
+    check(counts.AttachEntityToEntity == 1, 'tied once, not every frame')
+    local rot = calls.SetEntityRotation
+    check(rot and rot[1] == anchor and math.abs(rot[2]) < 0.5 and math.abs(rot[3]) < 0.5 and rot[4] == 0.0,
+        'facing the rope, upright on a rope straight down')
+    check(calls.TaskPlayAnim and calls.TaskPlayAnim[2] == 'whip_rope_climb' and calls.TaskPlayAnim[3] == 'climb_rope_loop'
+        and calls.TaskPlayAnim[7] == 1, 'in the climb loop, looped')
+    check(counts.TaskPlayAnim == 1, 'the loop asked for once (' .. tostring(counts.TaskPlayAnim) .. '), not every frame')
+    check(Rope.OnRope[ped] == rope.serverRopeId and world.solid[ped] == false, 'it neither pushes the rope nor meets the world')
+    local rate = world.step
+    check(math.abs(rate - Config.PlayerHang.Climb.UpSpeed / 0.6) < 0.05, 'played at the pace it climbs (' .. fmt(rate) .. ')')
+    check(calls.SetEntityAnimSpeed and calls.SetEntityAnimSpeed[4] == 0.0, 'its clock ours (the game speed 0)')
+
+    -- A key tapped on and off every other frame: one climb, its loop never started over, its pace never 0
+    local stops, asks, least, n = counts.DetachEntity or 0, counts.TaskPlayAnim, math.huge, 0
+    frames(2.0, function()
+        n = n + 1
+        H.keys[FORWARD] = n % 4 < 2 or nil
+        tick()
+        least = math.min(least, world.step)
+        if body.climb == nil then stops = stops + 1000 end
+    end)
+    print(('  a key tapped every other frame for 2 s: the loop never played slower than %s of its speed'):format(fmt(least)))
+    check((counts.DetachEntity or 0) == stops and counts.TaskPlayAnim == asks and body.climb.anchor == anchor,
+        'a climb in fits and starts is one climb: the body is not switched frame by frame')
+    check(least > 0.25, 'and its loop keeps going between the moves')
+
+    -- The game ends the loop (or never starts it): asked for again, but not every frame
+    world.startsLoop, world.playing = false, false
+    asks = counts.TaskPlayAnim
+    H.keys[FORWARD] = true
+    frames(1.0, tick)
+    check(counts.TaskPlayAnim - asks >= 3 and counts.TaskPlayAnim - asks <= 5,
+        'a loop that does not play is asked for again four times a second (' .. (counts.TaskPlayAnim - asks) .. ')')
+    world.startsLoop = true
+
+    -- Climbing down: the loop backward (the hands on the rope go up past the body)
+    H.keys[FORWARD], H.keys[BACK] = nil, true
+    frames(0.5, tick)
+    check(world.step < -0.5, 'climbing down: the loop played backward (' .. fmt(world.step) .. ')')
+    H.keys[BACK] = nil
+    frames(0.8, tick)
+    local t = world.animT
+    check(body.climb ~= nil and world.step == 0.0 and math.min(t, math.abs(t - 0.5), 1.0 - t) <= 0.03,
+        'still: it holds its pose, both hands on (' .. fmt(t) .. ')')
+    frames(0.4, tick)
+    check(body.climb == nil and body.rigging == true and calls.StopAnimTask ~= nil,
+        'still for SettleMs: out of the loop, and its rig is made again')
+    check(objectsLeft() == objects and world.tiedTo[ped] == nil and world.solid[ped] == true and Rope.OnRope[ped] == nil,
+        'its anchor gone, the body untied and solid again')
+
+    Rope.Clones[me], Rope.HangOwnBody = nil, false
+    world.done()
+end)
+
+-- Letting go, wherever the body is between hanging and climbing: nothing left tied, made or switched off
+test('climb_let_go', function()
+    local function begin()
+        H.reset()
+        H.config('xpbd', { ['PlayerHang.Climb.HoldPose'] = false, ['PlayerHang.Climb.Stamina'] = false })
+        local W = H.world
+        local me, ped = W.mySid, W.pedId
+        local calls, counts, world = bodyNatives()
+        world.startsLoop = true
+        local rope = laidRope(25, 0.25, function(i) return vec(0, 0, 12 - i * 0.25) end)
+        local hang = hangOn(rope, me, 12)
+        hang.heading, hang.keysFree = 0.0, true
+        -- Our own body on the rope as a ragdoll (its first rig a stand-in, as in climb_body)
+        local body = { ped = ped, realPed = ped, own = true, rig = { ped = ped, anchor = -1 } }
+        Rope.Clones[me], Rope.HangOwnBody = body, true
+        local objects = objectsLeft()
+        local function tick() Rope.UpdateHangingVisuals(rope); world.frame() end
+        -- Clean: no anchor left, the body untied, solid, out of the loop, off the rope's books
+        local function clean(what)
+            check(objectsLeft() == objects, what .. ': no anchor left behind')
+            check(world.tiedTo[ped] == nil, what .. ': the body is tied to nothing')
+            check(world.solid[ped] ~= false, what .. ': the body is solid')
+            check(world.playing == false and world.asked == nil, what .. ': the climb loop is not playing, nor about to')
+            check(Rope.OnRope[ped] == nil and Rope.Clones[me] == nil and Rope.HangingPlayers[me] == nil
+                and Rope.HangOwnBody == false, what .. ': nothing of the hang is kept')
+            check(body.rig == nil and body.climb == nil, what .. ': its body has neither rig nor climb')
+        end
+        return { me = me, ped = ped, calls = calls, counts = counts, world = world, rope = rope, hang = hang, body = body,
+            tick = tick, clean = clean }
+    end
+    -- Threads here are run by the test, a Wait handing back to it: so it can let go between a thread's frames
+    local threads = {}
+    local wasThread, wasWait = CreateThread, Wait
+    CreateThread = function(fn) threads[#threads + 1] = coroutine.create(fn) end
+    Wait = function() if coroutine.isyieldable() then coroutine.yield() end end
+    local function step()
+        local alive = {}
+        for _, co in ipairs(threads) do
+            local ok, err = coroutine.resume(co)
+            if not ok then error(err) end
+            if coroutine.status(co) ~= 'dead' then alive[#alive + 1] = co end
+        end
+        local left = #alive
+        threads = alive
+        return left
+    end
+
+    -- 1. Mid-climb, the key still down
+    local t = begin()
+    H.keys[FORWARD] = true
+    frames(0.5, t.tick)
+    check(t.body.climb ~= nil and t.world.tiedTo[t.ped] ~= nil and t.world.playing, 'climbing: tied to its anchor, in the loop')
+    Rope.DetachPlayerFromRope(false)
+    H.keys[FORWARD] = nil
+    t.clean('let go mid-climb')
+    -- A loop asked for in the last frame on the rope starts after the tasks were cleared: stopped as it shows
+    t.world.playing = true
+    step(); step()
+    check(t.world.playing == false, 'a climb loop that starts after letting go is stopped')
+    frames(1.0, function() step() end)
+    check(#threads == 0, 'and nothing is left watching for it')
+    t.world.done()
+
+    -- 2. Just still for SettleMs: out of the climb, its rig asked for again but not begun
+    t = begin()
+    H.keys[FORWARD] = true
+    frames(0.3, t.tick)
+    H.keys[FORWARD] = nil
+    frames(1.1, t.tick)
+    check(t.body.climb == nil and t.body.rigging == true and #threads == 1, 'settled: its rig is to be made again')
+    Rope.DetachPlayerFromRope(false)
+    t.clean('let go before its rig is made again')
+    check(step() == 0, 'the thread that was to make it ends')
+    t.clean('and once that thread has run')
+    check((t.counts.AttachEntityToEntityPhysically or 0) == 0 and (t.counts.SetPedToRagdoll or 0) == 0,
+        'no ragdoll and no tie for a body let go')
+    t.world.done()
+
+    -- 3. Its rig half made again: the anchor there and the ragdoll on, the tie two frames off
+    t = begin()
+    H.keys[FORWARD] = true
+    frames(0.3, t.tick)
+    H.keys[FORWARD] = nil
+    frames(1.1, t.tick)
+    step()
+    check(t.body.rig ~= nil and not t.body.rig.tied and t.body.rigging == true, 'its rig is being made again')
+    frames(0.1, t.tick)   -- frames go by meanwhile: the half-made rig is left alone
+    check(t.body.rig ~= nil and t.body.climb == nil, 'a frame meanwhile leaves the half-made rig alone')
+    Rope.DetachPlayerFromRope(false)
+    t.clean('let go while its rig is made again')
+    local guard = 0
+    while step() > 0 and guard < 200 do guard = guard + 1 end
+    t.clean('and once that thread has run')
+    check((t.counts.AttachEntityToEntityPhysically or 0) == 0, 'the tie is never made for a body let go')
+    t.world.done()
+
+    -- 4. Not let go: the rig is made again whole, and a new climb takes it down whole
+    t = begin()
+    H.keys[FORWARD] = true
+    frames(0.3, t.tick)
+    H.keys[FORWARD] = nil
+    frames(1.1, t.tick)
+    guard = 0
+    while step() > 0 and guard < 200 do t.tick(); guard = guard + 1 end
+    check(t.body.rig ~= nil and t.body.rig.tied == true and t.body.rigging == nil and t.world.solid[t.ped] == true,
+        'left alone, it is a ragdoll on its rig again')
+    H.keys[FORWARD] = true
+    frames(0.3, t.tick)
+    check(t.body.climb ~= nil and t.body.rig == nil and t.world.tiedTo[t.ped] == t.body.climb.anchor, 'and climbs again from there')
+    Rope.DetachPlayerFromRope(false)
+    H.keys[FORWARD] = nil
+    t.clean('let go on the second climb')
+    t.world.done()
+
+    CreateThread, Wait = wasThread, wasWait
+end)
+
+--- The server's own files (server/state.lua, server/main.lua) run here against stand-ins: what it sends
+--- (`sent`), what its listeners hear (`heard`) and the handlers it registered with whip (`handlers`).
+local function loadServer()
+    local sent, heard, handlers = {}, {}, {}
+    TriggerClientEvent = function(name, target, ...) sent[#sent + 1] = { name = name, to = target, args = { ... } } end
+    GetPlayers = function() return { '1', '2', '3' } end
+    Keepers = { soon = function() end, resend = function() end, onSpan = function() end }
+    GetResourceKvpString = function() return nil end
+    local wasRegister, wasExports = Whip.register, exports
+    Whip.register = function(fn) fn() end
+    exports = { whip_core = { SecureEvent = function(_, name, schema, fn) handlers[name] = { schema = schema, fn = fn } end } }
+    for _, file in ipairs({ 'server/state.lua', 'server/main.lua' }) do
+        assert(load(LoadResourceFile('whip_rope', file), '@' .. file))()
+    end
+    Whip.register, exports = wasRegister, wasExports
+    Ropes.onChange(function(what) heard[#heard + 1] = what end)
+    return handlers, sent, heard
+end
+
+test('climb_lean', function()
+    H.reset()
+    H.config('xpbd')
+    local me = H.world.mySid
+    local link = 0.25
+    -- Hanging straight down: upright
+    local rope = laidRope(25, link, function(i) return vec(0, 0, 12 - i * link) end)
+    local hang = hangOn(rope, me, 12)
+    Rope.Climb.Steady(hang)
+    frames(0.5, function() Rope.Climb.Update(me, hang, rope) end)
+    local p, r = Rope.Climb.LeanAngles(hang.lean, 0.0)
+    check(hang.lean and math.abs(p) < 0.5 and math.abs(r) < 0.5, 'a rope straight down: the body upright')
+
+    -- Swung out: the rope above the hands at 30 degrees toward +y; facing +y (heading 0) it leans forward, facing
+    -- +x (heading 270) to its side; eased over LagS, and kept within MaxDeg
+    local s, c = math.sin(math.rad(30)), math.cos(math.rad(30))
+    rope = laidRope(25, link, function(i) return vec(0, (24 - i) * link * s, (24 - i) * link * c) end)
+    hang = hangOn(rope, me, 12)
+    Rope.Climb.Steady(hang)
+    hang.lean = vector3(0.0, 0.0, 1.0)
+    frames(1 / 60, function() Rope.Climb.Update(me, hang, rope) end)
+    local early = Rope.Climb.LeanAngles(hang.lean, 0.0)
+    frames(1.0, function() Rope.Climb.Update(me, hang, rope) end)
+    p, r = Rope.Climb.LeanAngles(hang.lean, 0.0)
+    print(('  leaning: %s deg after a frame, %s after 1 s'):format(fmt(early), fmt(p)))
+    check(math.abs(p + 30.0) < 1.0 and math.abs(r) < 1.0, 'leans 30 degrees along the rope (pitch -30, no roll)')
+    check(math.abs(early) > 1.0 and math.abs(early) < 20.0, 'a frame in, only part of the way: it lags behind')
+    p, r = Rope.Climb.LeanAngles(hang.lean, 270.0)
+    check(math.abs(p) < 1.0 and math.abs(r) > 29.0, 'facing across the swing: it leans to its side')
+    p, r = Rope.Climb.LeanAngles(hang.lean, 0.0, { front = true })
+    check(p == 0.0, 'a wall in front: never leaned into it')
+    p, r = Rope.Climb.LeanAngles(hang.lean, 270.0, { right = true })
+    check(r < -29.0, 'a wall on the other side: leaned to its left as before')
+    p, r = Rope.Climb.LeanAngles(hang.lean, 270.0, { left = true })
+    check(r == 0.0, 'a wall on the side it leans to: not leaned')
+    H.addBox(vec(-5, 1.0, 0), vec(5, 3, 20))
+    local walls = Rope.Climb.LeanWalls({}, vec(0, 0.3, 5), 0.0)
+    check(walls.front and not walls.back and not walls.left and not walls.right, 'the wall 0.7 m in front is found')
+    p = Rope.Climb.LeanAngles(vector3(0.0, 0.99, 0.14), 0.0)
+    check(p == -Config.PlayerHang.Climb.Lean.MaxDeg, 'never more than MaxDeg')
+    Config.PlayerHang.Climb.Lean = false
+    frames(0.1, function() Rope.Climb.Update(me, hang, rope) end)
+    p, r = Rope.Climb.LeanAngles(hang.lean, 0.0)
+    check(hang.lean == nil and p == 0.0 and r == 0.0, 'Lean false: upright')
+end)
+
+test('climb_hold_pose', function()
+    H.reset()
+    H.config('xpbd')
+    local me = H.world.mySid
+    local link = 0.25
+    local rope = laidRope(25, link, function(i) return vec(0, 0, 12 - i * link) end)
+    local hang = hangOn(rope, me, 12)
+    local function tick() Rope.Climb.Update(me, hang, rope) end
+
+    -- Taken hold of steadily: in the pose from the first frame, and it stays there still
+    Rope.Climb.Steady(hang)
+    frames(3.0, tick)
+    check(hang.climbing == true, 'steady: in the climbing pose, and still for 3 s it keeps it')
+
+    -- Climbed and stopped: the pose is held (HoldPose), not given up after SettleMs
+    H.keys[FORWARD] = nil
+    frames(0.1, tick)
+    H.keys[FORWARD] = true
+    frames(0.5, tick)
+    H.keys[FORWARD] = nil
+    frames(2.0, tick)
+    check(hang.climbing == true, 'still after a climb: the pose is held')
+
+    -- The rope sways under them (where they hang moves fast): a ragdoll again; a short jolt is not enough
+    local function shake(seconds, speed)
+        local t = 0.0
+        frames(seconds, function()
+            t = t + 1 / 60
+            for i = 2, #rope.nodes do
+                local p = rope.nodes[i].position
+                rope.nodes[i].position = vec(math.sin(t * 6.0) * speed / 6.0, p.y, p.z)
+            end
+            tick()
+        end)
+    end
+    -- Sway false (the default): they swing in the pose however the rope goes
+    check(Config.PlayerHang.Climb.Sway == false, 'by default swaying never loses the pose')
+    shake(1.5, 3.0)
+    check(hang.climbing == true, 'Sway false: swaying for 1.5 s keeps the pose')
+    Config.PlayerHang.Climb.Sway = 1.2
+    shake(0.1, 3.0)
+    check(hang.climbing == true, 'a jolt shorter than SwayMs leaves the pose')
+    shake(1.0, 3.0)
+    check(hang.climbing == false, 'the rope swaying for SwayMs: back to how it hangs')
+
+    -- Stamina: a full bar climbs 50 m up and 50 m down; empty, only down
+    local st = Config.PlayerHang.Climb.Stamina
+    check(st.UpCost * 50 + st.DownCost * 50 <= 100.0, 'a full bar is enough for 50 m up and 50 m down')
+    local before = Rope.Climb.Stamina()
+    H.keys[FORWARD] = nil
+    frames(0.1, tick)
+    local from = hang.at
+    H.keys[FORWARD] = true
+    frames(1.0, tick)
+    H.keys[FORWARD] = nil
+    local metres = (from - hang.at) * link
+    check(math.abs((before - Rope.Climb.Stamina()) - metres * st.UpCost) < 0.05, 'climbing up costs UpCost a metre')
+    Config.PlayerHang.Climb.Stamina = { UpCost = 1000.0, DownCost = 0.5, Regen = 10.0 }
+    frames(0.1, tick)
+    H.keys[FORWARD] = true
+    frames(1.0, tick)
+    H.keys[FORWARD] = nil
+    check(Rope.Climb.Stamina() == 0.0, 'the bar runs out')
+    from = hang.at
+    H.keys[FORWARD] = true
+    frames(0.5, tick)
+    H.keys[FORWARD] = nil
+    check(hang.at == from, 'empty: no climbing up')
+    H.keys[BACK] = true
+    frames(0.5, tick)
+    H.keys[BACK] = nil
+    check(hang.at > from, 'empty: still down')
+    Config.PlayerHang.Climb.Stamina = st
+end)
+
+-- Swinging on a rope you hang off (client/swing.lua), and the server's check of it (server/main.lua)
+local SPRINT, LEFT, RIGHT = 21, 34, 35
+
+test('swing_keys', function()
+    H.reset()
+    H.config('xpbd')
+    local me = H.world.mySid
+    local link = 0.25
+    local rope = laidRope(25, link, function(i) return vec(0, 0, 12 - i * link) end)
+    local hang = hangOn(rope, me, 12)
+    local function tick() Rope.Swing.Update(me, hang, rope); Rope.Climb.Update(me, hang, rope) end
+    local function swingEvents()
+        local out = {}
+        for _, e in ipairs(H.events) do if e.name == 'whip_rope:hangSwing' then out[#out + 1] = e.args end end
+        return out
+    end
+
+    -- Sprint and forward, the camera looking north (+y): the swing goes north, and the server is told at once
+    H.world.camHeading = 0.0
+    H.keys[SPRINT], H.keys[FORWARD] = true, true
+    local at = hang.at
+    frames(0.5, tick)
+    local ev = swingEvents()
+    check(hang.swingX == 0.0 and hang.swingY == 1.0, 'sprint + forward swings the way the camera looks')
+    check(hang.at == at, 'sprint held: forward swings, it does not climb')
+    check(#ev >= 2 and ev[1][1] == rope.serverRopeId and ev[1][2] == 0.0 and ev[1][3] == 1.0,
+        'the server is told the way as it starts, and again every SendMs while it goes on (' .. #ev .. ' times)')
+    check(#ev <= math.ceil(500 / Config.PlayerHang.Swing.SendMs) + 1, 'not every frame')
+
+    -- Right, the camera looking east (-90): the swing goes south
+    H.world.camHeading = -90.0
+    H.keys[FORWARD], H.keys[RIGHT] = nil, true
+    frames(0.1, tick)
+    check(math.abs(hang.swingX) < 1e-9 and hang.swingY == -1.0, 'right is a quarter turn clockwise of the camera')
+
+    -- The push moves the node they hang from that way, not the pinned ends
+    local before = rope.nodes[12].position
+    Rope.Swing.Push(rope, 1 / 60)
+    local after = rope.nodes[12].position
+    check(after.y < before.y and math.abs(after.x - before.x) < 1e-9, 'the push moves where they hang the way they swing')
+    hang.sway = Config.PlayerHang.Swing.MaxSpeed + 0.1
+    before = rope.nodes[12].position
+    Rope.Swing.Push(rope, 1 / 60)
+    check(rope.nodes[12].position == before, 'past MaxSpeed the keys push no more')
+    hang.sway = 0.0
+
+    -- Swinging keeps the climbing pose, however fast the rope goes; the keys let go, it sways back to the Style
+    check(hang.climbing == true, 'a swing is done in the climbing pose')
+    H.keys[SPRINT], H.keys[RIGHT] = nil, nil
+    H.events = {}
+    frames(0.1, tick)
+    ev = swingEvents()
+    check(hang.swingX == nil and #ev == 1 and ev[1][2] == 0.0 and ev[1][3] == 0.0, 'let go: the server is told it stopped')
+    check(hang.climbing == true, 'still after the swing: the pose is held')
+
+    -- Without sprint the keys climb as ever (down: the bar may be empty from the test before)
+    H.keys[BACK] = true
+    frames(0.5, tick)
+    H.keys[BACK] = nil
+    check(hang.at > at, 'back without sprint climbs down')
+
+    -- Someone else's swing, as the server tells it: pushed here, and over once the server goes quiet
+    local other = hangOn(rope, me + 1, 8)
+    Rope.Swing.Heard(me + 1, other, 1.0, 0.0)
+    check(Rope.Swing.Active(other), 'someone else swings as the server says')
+    frames(Config.PlayerHang.Swing.SendMs * 3 / 1000 + 0.1, function() Rope.Swing.Update(me + 1, other, rope) end)
+    check(not Rope.Swing.Active(other), 'their swing ends when the server has said nothing for 3 sends')
+    Rope.Swing.Heard(me, hang, 1.0, 0.0)
+    check(not Rope.Swing.Active(hang), 'our own swing heard back is ignored: our keys lead')
+
+    -- Swinging off: nothing
+    Config.PlayerHang.Swing.Enabled = false
+    H.keys[SPRINT], H.keys[BACK] = true, true
+    at = hang.at
+    frames(0.3, tick)
+    H.keys[SPRINT], H.keys[BACK] = nil, nil
+    check(hang.swingX == nil and hang.at > at, 'Swing.Enabled false: sprint + back climbs as before')
+    Config.PlayerHang.Swing.Enabled = true
+end)
+
+test('swing_server', function()
+    H.reset()
+    H.config('xpbd')
+    H.root = HERE_ROOT
+    local handlers, sent = loadServer()
+    local hangEvent, swing = handlers['whip_rope:hang'], handlers['whip_rope:hangSwing']
+    check(swing ~= nil, 'the server registered hangSwing with whip')
+    if not swing or not hangEvent then return end
+    Ropes.all[1] = { id = 1, owner = 1, nodes = 25, link = 0.25, originPosition = { x = 0, y = 0, z = 1 },
+        origin = { type = 'fixed', pos = { x = 0.0, y = 0.0, z = 1.0 } }, tail = { type = 'free' } }
+    Ropes.all[2] = { id = 2, owner = 1, nodes = 25, link = 0.25, opts = { noHang = true }, originPosition = { x = 0, y = 0, z = 1 },
+        origin = { type = 'fixed', pos = { x = 0.0, y = 0.0, z = 1.0 } }, tail = { type = 'free' } }
+    local function told(target)
+        local n, args = 0, nil
+        for _, e in ipairs(sent) do
+            if e.name == 'whip_rope:hangSwung' and e.to == target then n, args = n + 1, e.args end
+        end
+        return n, args
+    end
+    check(swing.fn(1, nil, 1, 1.0, 0.0) == false and told(2) == 0, 'not hanging: refused')
+    hangEvent.fn(1, nil, 1, 6)
+    swing.fn(1, nil, 1, 0.6, 0.8)
+    local n2, a2 = told(2)
+    check(n2 == 1 and told(3) == 1 and told(1) == 0, 'every other game is told, the swinger\'s own is not')
+    check(a2 and a2[1] == 1 and a2[2] == 0.6 and a2[3] == 0.8, 'with who swings and the way')
+    swing.fn(1, nil, 1, 1.0, 1.0)
+    local _, a3 = told(2)
+    check(a3 and math.abs(a3[2] * a3[2] + a3[3] * a3[3] - 1.0) < 1e-9, 'a way longer than 1 is cut to 1')
+    check(swing.fn(1, nil, 2, 1.0, 0.0) == false, 'a rope they do not hang from: refused')
+    Config.PlayerHang.Swing.Enabled = false
+    check(swing.fn(1, nil, 1, 1.0, 0.0) == false, 'Swing.Enabled false: refused')
+    Config.PlayerHang.Swing.Enabled = true
+    local p = swing.schema.params
+    check(p[2][3] == -1.0 and p[2][4] == 1.0 and p[3][3] == -1.0 and p[3][4] == 1.0, 'whip checks x and y are -1 .. 1')
+end)
+
+test('climb_server', function()
+    H.reset()
+    H.config('xpbd')
+    H.root = HERE_ROOT
+    local W = H.world
+    local handlers, sent, heard = loadServer()
+    local hangEvent, move, ready = handlers['whip_rope:hang'], handlers['whip_rope:hangMove'], handlers['whip_rope:ready']
+    check(hangEvent ~= nil and move ~= nil and ready ~= nil, 'the server registered hang, hangMove and ready with whip')
+    if not move then return end
+    local function rope(id, opts)
+        Ropes.all[id] = { id = id, owner = 1, nodes = 25, link = 0.25, opts = opts, originPosition = { x = 0, y = 0, z = 1 },
+            origin = { type = 'fixed', pos = { x = 0.0, y = 0.0, z = 1.0 } }, tail = { type = 'free' } }
+    end
+    rope(1); rope(2); rope(3, { noHang = true })
+    local function last() return sent[#sent] end
+    local function to(name, target)
+        local n = 0
+        for _, e in ipairs(sent) do if e.name == name and e.to == target then n = n + 1 end end
+        return n
+    end
+
+    hangEvent.fn(1, nil, 1, 6)
+    local hang = Ropes.hanging[1]
+    check(hang ~= nil and hang.at == 6 and last().name == 'whip_rope:hung' and last().args[4] == 6,
+        'a hang starts at its node, and whip_rope:hung says so in its 4th argument')
+    if not hang then return end
+
+    -- An honest climb: UpSpeed, told every 200 ms
+    local step = Config.PlayerHang.Climb.UpSpeed * 0.2 / 0.25
+    W.ms = W.ms + 200
+    check(move.fn(1, nil, 1, 6 + step) ~= false and hang.at == 6 + step, 'a move at climbing speed is taken')
+    check(to('whip_rope:hangMoved', 2) == 1 and to('whip_rope:hangMoved', 3) == 1 and to('whip_rope:hangMoved', 1) == 0,
+        'every other game is told, the climber\'s own is not')
+    check(#heard == 1 and hang.nodeIndex == 6, 'the same node: the listeners hear nothing (' .. table.concat(heard, ' ') .. ')')
+    W.ms = W.ms + 200
+    move.fn(1, nil, 1, 6 + 2 * step)
+    check(hang.nodeIndex == 7 and heard[#heard] == 'hangMove' and #heard == 2, 'another node: kept, and the listeners hear hangMove once')
+    -- Down at DownSpeed is as honest
+    W.ms = W.ms + 200
+    local down = Config.PlayerHang.Climb.DownSpeed * 0.2 / 0.25
+    check(move.fn(1, nil, 1, hang.at - down) ~= false, 'a move down at DownSpeed is taken')
+
+    -- Speed: too far for the time
+    local at = hang.at
+    W.ms = W.ms + 200
+    check(move.fn(1, nil, 1, 20.0) == false and hang.at == at, 'a move faster than a climb goes is refused')
+    check(last().name == 'whip_rope:hangMoved' and last().to == 1 and last().args[1] == 1 and last().args[2] == at,
+        'and their game is put back where the server has them')
+
+    -- Rate: many small moves in no time go no further than the allowance
+    W.ms = W.ms + 5000
+    local refused, start = 0, hang.at
+    for i = 1, 60 do
+        if move.fn(1, nil, 1, start + i * 0.3) == false then refused = refused + 1 break end
+    end
+    local most = math.max(Config.PlayerHang.Climb.UpSpeed, Config.PlayerHang.Climb.DownSpeed) / 0.25 * 1.5 + 0.5
+    print(('  a burst of small moves: %s nodes taken (allowance %s)'):format(fmt(hang.at - start), fmt(most)))
+    check(refused == 1 and hang.at - start <= most + 1e-9, 'a burst of small moves is stopped at the allowance')
+
+    -- Range: never onto an end, never a number that is none
+    W.ms = W.ms + 60000
+    at = hang.at
+    check(move.fn(1, nil, 1, 1.5) == false and move.fn(1, nil, 1, 24.5) == false and move.fn(1, nil, 1, 0 / 0) == false
+        and hang.at == at, 'a place past the last node before an end is refused')
+    check(move.schema.params[2][1] == 'at' and move.schema.params[2][3] == 2.0 and type(move.schema.rateLimit) == 'number',
+        'whip checks the number and the rate before the handler')
+    local n = #sent
+    move.schema.onReject(1, nil, { 1, 99 })
+    check(#sent == n + 1 and last().to == 1 and last().args[2] == at, 'refused by whip (the rate): put back as well')
+
+    -- Not hanging, or on another rope: nothing happens and nobody is told
+    n = #sent
+    check(move.fn(2, nil, 1, 7.0) == false and #sent == n, 'someone who does not hang moves nothing')
+    check(move.fn(1, nil, 2, at + 0.1) == false and #sent == n and hang.at == at, 'nor does a move on a rope they do not hang off')
+
+    -- A rope that may not be hung from, and climbing turned off
+    Ropes.hanging[2] = { serverRopeId = 3, nodeIndex = 5, at = 5.0, movedAt = W.ms - 1000, allowance = 0.5 }
+    check(move.fn(2, nil, 3, 5.2) == false and Ropes.hanging[2].at == 5.0 and last().to == 2, 'no climbing a rope that may not be hung from')
+    Ropes.hanging[2] = nil
+    Config.PlayerHang.Climb.Enabled = false
+    check(move.fn(1, nil, 1, at + 0.1) == false and hang.at == at, 'Climb.Enabled off: refused')
+    Config.PlayerHang.Climb.Enabled = true
+
+    -- Someone joining hears where they have climbed to
+    ready.fn(3, nil, false)
+    check(last().name == 'whip_rope:hung' and last().to == 3 and last().args[3] == hang.nodeIndex and last().args[4] == hang.at,
+        'a game that joins is told where on the rope they are')
+end)
+
+-- ============================================================================
+
+-- A rope that asks for it (opts.collide.sweep) is kept out of a wall along every node's whole move: thrown at the
+-- wall hard, no node ends inside it; the same throw without it lets nodes tunnel in
+test('sweep_walls', function()
+    local function inside(rope)
+        local n = 0
+        for _, node in ipairs(rope.nodes) do
+            local p = node.position
+            if p.x > 0.3 and p.x < 0.6 and p.z > 0.0 and p.z < 20.0 then n = n + 1 end
+        end
+        return n
+    end
+    local function throw(opts)
+        H.reset()
+        H.config('xpbd')
+        H.addBox(vec(0.3, -3, 0), vec(0.6, 3, 20))
+        local rope = H.rope({ origin = { fixed = vec(0, 0, 10) }, start = vec(0, 0, 10), opts = opts })
+        H.run(2.0, 60)
+        for _, node in ipairs(rope.nodes) do
+            if not node.pinned then node.previousPosition = node.position - vec(0.5, 0, 0) end   -- 30 m/s at it
+        end
+        local worst = 0
+        for _ = 1, 30 do
+            H.run(1 / 60, 60)
+            worst = math.max(worst, inside(rope))
+        end
+        check(H.finite(rope), 'finite')
+        return worst
+    end
+    local without = throw(nil)
+    local with = throw({ collide = { sweep = true, clear = 0.1 } })
+    print(('  nodes inside the wall: without the sweep %d, with it %d'):format(without, with))
+    check(with == 0, 'sweep: no node inside the wall')
+end)
+
+-- Another resource stopping: its ropes' looks go at once (its streamed pieces are unloaded), and are not drawn again
+test('owner_stopped', function()
+    H.reset()
+    H.config('xpbd')
+    local theirs = laidRope(10, 0.4, function(i) return vec(0, 0, 5 - i * 0.1) end)
+    local other = laidRope(10, 0.4, function(i) return vec(2, 0, 5 - i * 0.1) end)
+    theirs.resource, other.resource = 'pump', 'atm'
+    theirs.lookReady, other.lookReady = true, true
+    for _, fn in ipairs(H.handlers.onClientResourceStop or {}) do fn('pump') end
+    check(theirs.ownerStopped and not theirs.lookReady, 'the stopped resource rope: its look gone')
+    check(other.lookReady and not other.ownerStopped, 'another resource rope: kept')
+    Rope.EnsureRopeProps(theirs)
+    check(not theirs.lookReady and not theirs.propsLoading, 'not drawn again')
+    check(Rope.Mesh.AllFinite({ vec(1, 2, 3) }) and not Rope.Mesh.AllFinite({ vec(0 / 0, 0, 0) }), 'a NaN point found')
+end)
+
+-- The rope drawn through the fist: the grip's middle from the finger bones, and the nearest drawn point put there
+test('hands', function()
+    H.reset()
+    H.config('xpbd')
+    local saved = { GetEntityModel, GetEntityBoneIndexByName, GetWorldPositionOfEntityBone, Rope.PedOf }
+    local hand = vec(0.3, 0.2, 5.0)
+    -- each finger bent 90 degrees at its second knuckle: knuckle out along +y, the last bone down
+    local bones = {}
+    for i = 1, 4 do
+        local x = hand.x + (i - 2.5) * 0.02
+        bones[('SKEL_R_Finger%d0'):format(i)] = vec(x, hand.y - 0.04, hand.z)
+        bones[('SKEL_R_Finger%d1'):format(i)] = vec(x, hand.y, hand.z)
+        bones[('SKEL_R_Finger%d2'):format(i)] = vec(x, hand.y, hand.z - 0.03)
+    end
+    GetEntityModel = function() return 777 end
+    GetEntityBoneIndexByName = function(_, name) return bones[name] and name or -1 end
+    GetWorldPositionOfEntityBone = function(_, name) return bones[name] end
+    local c = Rope.Hands.Grip(1, 'R')
+    -- the bisector of (0,-1,0) and (0,0,-1), rho / sin(45 deg) out: 0.024 back and 0.024 down from the knuckles
+    check(c and math.abs(c.x - hand.x) < 1e-6 and math.abs(c.y - (hand.y - 0.024)) < 1e-4
+        and math.abs(c.z - (hand.z - 0.024)) < 1e-4, 'the grip middle inside the bent fingers')
+    check(Rope.Hands.Grip(1, 'L') == nil, 'no such bones: nil')
+    local rope = laidRope(20, 0.4, function(i) return vec(0.3, 0.15, 9 - i * 0.4) end)
+    Rope.PedOf = function() return 1 end
+    Rope.Grips[42] = { serverRopeId = rope.serverRopeId, nodeIndex = 10 }
+    local pts = {}
+    for k, node in ipairs(rope.nodes) do pts[k] = node.position end
+    Rope.Hands.Apply(rope, pts)
+    local moved, far = 0, 0
+    for k, node in ipairs(rope.nodes) do
+        if #(pts[k] - node.position) > 1e-9 then
+            moved = moved + 1
+            if math.abs(k - 10) * 0.4 >= Config.Hands.Bend then far = far + 1 end
+        end
+    end
+    check(moved >= 1 and far == 0, 'the drawn rope bent about the hand only, within Bend (' .. moved .. ' points)')
+    local hit = false
+    for _, p in ipairs(pts) do if #(p - c) < 1e-6 then hit = true end end
+    check(hit, 'the rope drawn through the grip')
+    -- Drawn finer (samples 3), the rope bends through the fist over several points: no sharp corner there
+    rope.opts = { samples = 3 }
+    local fine = Rope.RopePoints(rope)
+    check(#fine == (#rope.nodes - 1) * 3 + 1, 'samples 3: three points drawn a gap (' .. #fine .. ')')
+    local best, sharpest = nil, 0.0
+    for k = 2, #fine - 1 do
+        if #(fine[k] - c) < 1e-6 then best = k end
+        local u, v = fine[k] - fine[k - 1], fine[k + 1] - fine[k]
+        if #u > 1e-6 and #v > 1e-6 then
+            local cosA = (u.x * v.x + u.y * v.y + u.z * v.z) / (#u * #v)
+            sharpest = math.max(sharpest, math.deg(math.acos(math.max(-1.0, math.min(1.0, cosA)))))
+        end
+    end
+    print(('  through the fist, drawn finer: sharpest turn %s degrees'):format(fmt(sharpest)))
+    check(best ~= nil, 'drawn finer, still through the grip')
+    check(sharpest < 25.0, 'no corner sharper than 25 degrees where the hand holds it')
+    rope.opts = nil
+    check(#(rope.nodes[10].position - vec(0.3, 0.15, 5.0)) < 1e-6, 'the rope itself not moved')
+    Rope.Grips[42] = nil
+    GetEntityModel, GetEntityBoneIndexByName, GetWorldPositionOfEntityBone, Rope.PedOf =
+        saved[1], saved[2], saved[3], saved[4]
+end)
+
+-- Grabbing in the air: the node nearest the hands within AirGrab.Radius is taken hold of; too far, nothing
+test('air_grab', function()
+    H.reset()
+    H.config('xpbd')
+    local me = H.world.mySid
+    local link = 0.25
+    local rope = laidRope(25, link, function(i) return vec(0, 0, 12 - i * link) end)
+    local ok = Rope.AirGrab(vec(3, 0, 8))
+    check(ok == false and not Rope.HangingPlayers[me], 'too far from the rope: no grab')
+    ok = Rope.AirGrab(vec(0.8, 0, 7.5))
+    local h = Rope.HangingPlayers[me]
+    check(ok == true and h and h.serverRopeId == rope.serverRopeId, 'in reach: hanging')
+    local hands = 8.0
+    check(h and math.abs(rope.nodes[h.nodeIndex].position.z - hands) <= link, 'from the node at the hands')
+    Rope.DetachPlayerFromRope()
+    Config.PlayerHang.AirGrab.Enabled = false
+    check(Rope.AirGrab(vec(0.8, 0, 7.5)) == false, 'turned off: no grab')
+    Config.PlayerHang.AirGrab.Enabled = true
+    if Rope.IsPlayerHanging() then Rope.DetachPlayerFromRope() end
+end)
+
+-- A rope with the sweep hung down a wall and out round an awning settles: no node inside, and still (a node pushed
+-- out goes back along its own move, so it does not flip from one face of a thin ledge to the other)
+test('sweep_settles', function()
+    H.reset()
+    H.config('xpbd')
+    H.addBox(vec(-3, 0.5, 0), vec(3, 3, 12))        -- the building, its face at y = 0.5
+    H.addBox(vec(-3, -0.8, 4.0), vec(3, 0.5, 4.2))  -- an awning out to y = -0.8
+    local function lay(i)
+        local d = (i - 1) * 0.4
+        if d < 7.0 then return vec(0, 0.4, 12 - d) end
+        return vec(0, -1.0, 12 - d)
+    end
+    local rope = H.rope({ origin = { fixed = vec(0, 0.4, 12) }, count = 40, link = 0.4, layout = lay,
+        opts = { collide = { spacing = 1, sweep = true, clear = 0.08 } } })
+    H.run(12.0, 60)
+    local last, moved, inside = {}, 0.0, 0
+    for i, n in ipairs(rope.nodes) do last[i] = n.position end
+    for _ = 1, 60 do
+        H.run(1 / 60, 60)
+        for i, n in ipairs(rope.nodes) do
+            local p = n.position
+            moved = moved + #(p - last[i])
+            last[i] = p
+            if (p.y > 0.5 and p.z < 12) or (p.y > -0.8 and p.y < 0.5 and p.z > 4.0 and p.z < 4.2) then inside = inside + 1 end
+        end
+    end
+    print(('  settled: its nodes moved %.3f m in all over a second, %d node-frames inside'):format(moved, inside))
+    check(H.finite(rope), 'finite')
+    check(inside == 0, 'no node inside the building or the awning')
+    check(moved < 0.2, 'still: under 0.2 m of movement in all its nodes over a second')
+end)
+
+-- Gripping a rope anywhere along it (client/grip.lua): the node nearest the hand goes to the hand and stays there as
+-- the player walks; the rope to the tied end is a leash; letting go frees the node
+test('grip', function()
+    H.reset()
+    H.config('xpbd')
+    local W = H.world
+    local rope = H.rope({ origin = { fixed = vec(0, 0, 10) }, start = vec(0, 0, 10), count = 25, link = 0.4 })
+    H.run(4.0, 60)
+    local ped = H.entity(W.pedId)
+    ped.pos = vec(0.3, 0, 5.0)              -- the hand at 5.4 m, beside the hanging rope
+    local ok = Rope.Grip.Take(rope.serverRopeId)
+    local g = Rope.Grip.Mine()
+    check(ok == true and g ~= nil, 'gripped')
+    local sent = false
+    for _, e in ipairs(H.events) do if e.name == 'whip_rope:grip' then sent = e.args[2] == g.nodeIndex end end
+    check(sent, 'the server is told which node')
+    check(g and math.abs(g.nodeIndex - (1 + (10 - 5.4) / 0.4)) <= 1.5, 'the node at the hand (' .. tostring(g and g.nodeIndex) .. ')')
+    H.run(1.0, 60)
+    local node = rope.nodes[g.nodeIndex]
+    check(#(node.position - vec(0.3, 0, 5.4)) < 0.05, 'the node is in the hand')
+    -- walking with it: the node goes with the hand
+    ped.pos = vec(2.0, 0.5, 5.0)
+    H.run(1.0, 60)
+    check(#(node.position - vec(2.0, 0.5, 5.4)) < 0.05, 'it follows the hand')
+    check(H.finite(rope), 'finite')
+    -- the leash: too far from the tied end along the rope, the ped is put back inside it
+    local along = (g.nodeIndex - 1) * 0.4 * Config.Grip.LeashSlack
+    ped.pos = vec(along, 0, 9.6)            -- the hand level with the tied end, along + 0 m out... then 1 m past
+    ped.pos = vec(along + 1.0, 0, 9.6)
+    ped.vel = vec(1.5, 1.0, 0.0)            -- walking out and sideways
+    local put, keptTasks = _G.SetEntityCoordsNoOffset, nil
+    _G.SetEntityCoordsNoOffset = function(e, x, y, z, keep, ...)
+        if e == W.pedId then keptTasks = keep end
+        return put(e, x, y, z, keep, ...)
+    end
+    local held = Rope.Grip.Leash(rope, g, W.pedId, Rope.Grip.Hand(W.mySid))
+    _G.SetEntityCoordsNoOffset = put
+    check(held == true, 'still held a metre past')
+    check(keptTasks == true, 'put back with its tasks kept: the walk is never frozen')
+    check(math.abs(ped.vel.x) < 1e-6 and math.abs(ped.vel.y - 1.0) < 1e-6, 'its speed outward taken, along the leash kept')
+    local hand = Rope.Grip.Hand(W.mySid)
+    check(math.abs(#(hand - vec(0, 0, 10)) - along) < 0.05, 'put back on the leash (' .. fmt(#(hand - vec(0, 0, 10))) .. ' m)')
+    ped.pos = vec(along + 5.0, 0, 9.6)
+    check(Rope.Grip.Leash(rope, g, W.pedId, Rope.Grip.Hand(W.mySid)) == false and not Rope.Grip.Mine(),
+        'far past it at once: the rope leaves the hand')
+    H.run(0.5, 60)
+    check(not node.pinned, 'let go: the node is loose again')
+    -- someone else's grip, heard from the server, and their letting go
+    Rope.Grip.Heard(77, rope.serverRopeId, 10)
+    check(Rope.Grips[77] and Rope.Grips[77].nodeIndex == 10, 'another player gripping is heard')
+    Rope.Grip.Heard(77, 0, 0)
+    check(Rope.Grips[77] == nil, 'and their letting go')
+end)
+
+-- A rope hooked on top of a tall wall with a step (a ledge sticking out) below, thrown by someone standing under it:
+-- laid out and then settled, it goes down the wall, over the ledge, round its edge and down to the ground. No node, and
+-- no point along a link between two nodes, is ever inside the building (the screenshot: the rope ran into the ledge).
+test('step_drape', function()
+    local boxes = {
+        { min = vec(-4, 0, 0), max = vec(4, 6, 4) },     -- the ledge: its face at y = 0, its top at z = 4
+        { min = vec(-4, 2, 0), max = vec(4, 8, 14) },    -- the wall above it: its face at y = 2, its top at z = 14
+    }
+    local function within(p, eps)
+        for _, b in ipairs(boxes) do
+            if p.x > b.min.x + eps and p.x < b.max.x - eps and p.y > b.min.y + eps and p.y < b.max.y - eps
+                and p.z > b.min.z + eps and p.z < b.max.z - eps then return true end
+        end
+        return false
+    end
+    -- Nodes inside, and the deepest any link cuts into it (sampled along each link)
+    local function inside(rope)
+        local nodesIn, links = 0, 0
+        local nodes = rope.nodes
+        for i, node in ipairs(nodes) do
+            if within(node.position, 0.001) then nodesIn = nodesIn + 1 end
+            if i < #nodes then
+                local a, b = node.position, nodes[i + 1].position
+                for k = 1, 9 do
+                    if within(a + (b - a) * (k / 10), 0.001) then links = links + 1 break end
+                end
+            end
+        end
+        return nodesIn, links
+    end
+    for _, from in ipairs({ vec(0, -3, 1), vec(0, 10, 15) }) do   -- thrown from below; and someone on the roof
+        H.reset()
+        H.config('xpbd')
+        for _, b in ipairs(boxes) do H.addBox(b.min, b.max) end
+        H.entity(H.world.pedId).pos = from
+        local anchor = vec(0, 1.9, 14.05)
+        local rope = H.rope({ origin = { fixed = anchor }, start = anchor, count = 63, link = 0.4,
+            opts = { collide = { spacing = 1, sweep = true, clear = 0.08 } } })
+        local laidNodes, laidLinks = inside(rope)
+        local worstNodes, worstLinks = laidNodes, laidLinks
+        -- (it slides over the edge until it runs straight from the hook, then sways to rest)
+        H.run(15.0, 60, function()
+            local n, l = inside(rope)
+            worstNodes, worstLinks = math.max(worstNodes, n), math.max(worstLinks, l)
+        end)
+        -- and it rests on the edge: the link pushed out of the corner and the rope pulling it back do not shake it
+        local last, moved = {}, 0.0
+        for i, node in ipairs(rope.nodes) do last[i] = node.position end
+        H.run(1.0, 60, function()
+            for i, node in ipairs(rope.nodes) do
+                moved = moved + #(node.position - last[i])
+                last[i] = node.position
+            end
+            local n, l = inside(rope)
+            worstNodes, worstLinks = math.max(worstNodes, n), math.max(worstLinks, l)
+        end)
+        local tail = rope.nodes[#rope.nodes].position
+        print(('  seen from %s: laid out %d nodes / %d links inside; at most %d / %d; the end at %s; %.3f m moved in its last second'):format(
+            tostring(from), laidNodes, laidLinks, worstNodes, worstLinks, tostring(tail), moved))
+        check(moved < 0.5, 'at rest on the edge: under 0.5 m of movement in all its nodes over a second')
+        check(H.finite(rope), 'finite')
+        check(laidNodes == 0 and laidLinks == 0, 'laid out outside the building')
+        check(worstNodes == 0, 'no node ever inside the building')
+        check(worstLinks == 0, 'no link ever cuts into the building')
+        check(tail.y < 0 and tail.z < 0.5, 'the end down on the ground in front of the ledge')
+    end
+end)
+
+-- From holding a rope to hanging off it (stepping off a roof with it in hand): the body swings
+-- down from the hand, never flung up. Two causes threw it: the node in the hand kept the speed from where it was
+-- before it was gripped (a pinned node's last place was never kept), and a hand walked past the rope's length
+-- stretched it, which let go at once (Config.Grip.LeashSlack, and Rope.UnstretchedNode picks a node with rope enough).
+test('grip_to_hang', function()
+    local W = H.world
+    for _, past in ipairs({ 1.0, 1.05 }) do
+        H.reset()
+        H.config('xpbd')
+        H.addBox(vec(-10, -20, 0), vec(10, 0, 8))        -- a roof, its edge at y = 0
+        local hook = vec(0, 12, 20)
+        local rope = H.rope({ origin = { fixed = hook }, start = hook, count = 63, link = 0.4,
+            opts = { collide = { spacing = 1, sweep = true, clear = 0.08 } } })
+        local ped = H.entity(W.pedId)
+        ped.pos = vec(0, -0.5, 9.0)                    -- at the roof's edge, the hand at 9.4
+        H.run(2.0, 60)
+        local hand = vec(0, -0.5, 9.4)
+        local node = math.ceil(#(hand - hook) * 1.03 / 0.4) + 1
+        check(Rope.Grip.Take(rope.serverRopeId, node) == true, 'gripped (x' .. past .. ')')
+        -- walked back along the rope to `past` of its length; the leash puts the hand back on it, as each frame
+        local along = (node - 1) * 0.4
+        local u = (hand - hook) / #(hand - hook)
+        ped.pos = hook + u * (along * past) - vec(0, 0, 0.4)
+        H.run(2.0, 60, function()
+            local g = Rope.Grip.Mine()
+            if g then Rope.Grip.Leash(rope, g, W.pedId, Rope.Grip.Hand(W.mySid)) end
+        end)
+        local from = Rope.Grip.Hand(W.mySid)
+        -- off the roof: the grip becomes a hang there
+        local i = Rope.UnstretchedNode(rope, Rope.Grip.Mine().nodeIndex)
+        Rope.Grip.Release(true)
+        Rope.HangingPlayers[W.mySid] = { serverRopeId = rope.serverRopeId, nodeIndex = i, at = i + 0.0 }
+        Rope.SetHangingNodeMass(rope.nodes[i])
+        local top, fastest, last = -math.huge, 0.0, rope.nodes[i].position
+        H.run(3.0, 60, function()
+            local p = rope.nodes[i].position
+            top, fastest, last = math.max(top, p.z), math.max(fastest, #(p - last) * 60), p
+        end)
+        print(('  hand x%.2f of the rope: hung from node %d, highest %.2f m over the hand, fastest %.1f m/s'):format(
+            #(from - hook) / along, i, top - from.z, fastest))
+        check(H.finite(rope), 'finite')
+        check(top - from.z < 0.5, 'not flung up: no higher than 0.5 m over where the hand was (x' .. past .. ')')
+        check(fastest < 12.0, 'no faster than a swing from there, 12 m/s (x' .. past .. ')')
+        Rope.HangingPlayers[W.mySid] = nil
+    end
+    check(Rope.UnstretchedNode({ nodes = { { pinned = true, position = vec(0, 0, 0) }, { position = vec(0, 0, -0.4) },
+        { position = vec(0, 0, -5) }, { pinned = true, position = vec(0, 0, -6) } }, linkLength = 0.4 }, 3) == 3,
+        'tied at both ends: the node asked for')
+end)
+
+-- A hook caught on a roof's edge, thrown from the ground (a grappling hook): the rope is laid down the face toward the
+-- thrower, never back across the roof, so the node put in their hand is never pulled 20 m through the building.
+-- Tied on the roof by someone standing behind the edge, it still goes over it away from them.
+test('catch_lays_down_face', function()
+    local W = H.world
+    local roof = { min = vec(-10, 0, 0), max = vec(10, 10, 12) }
+    local function onRoof(p) return p.y > 0.3 and p.z > roof.max.z - 0.5 end
+    for _, dist in ipairs({ 2, 7, 10 }) do
+        H.reset()
+        H.config('xpbd')
+        H.addBox(roof.min, roof.max)
+        local hook = vec(0, 0.15, 12.05)
+        local ped = H.entity(W.pedId)
+        ped.pos = vec(0, -dist, 1.0)
+        local rope = H.rope({ origin = { fixed = hook }, start = hook, count = 63, link = 0.4,
+            opts = { collide = { spacing = 1, sweep = true, clear = 0.08, hangClear = 0.35 } } })
+        local laidOnRoof = 0
+        for i = 3, #rope.nodes do if onRoof(rope.nodes[i].position) then laidOnRoof = laidOnRoof + 1 end end
+        check(laidOnRoof == 0, 'thrown from ' .. dist .. ' m: laid down the face, none on the roof (' .. laidOnRoof .. ')')
+        local hand = Rope.Grip.Hand(W.mySid)
+        local node = math.ceil(#(hand - hook) * 1.03 / 0.4) + 1
+        check(#(rope.nodes[node].position - hand) < 8.0, 'the node for the hand laid near it')
+        check(Rope.Grip.Take(rope.serverRopeId, node) == true, 'gripped')
+        local worst = 0.0
+        H.run(1.0, 60, function()
+            local g = Rope.Grip.Mine()
+            if g then Rope.Grip.Leash(rope, g, W.pedId, Rope.Grip.Hand(W.mySid)) end
+        end)
+        for i = 1, #rope.nodes - 1 do worst = math.max(worst, #(rope.nodes[i + 1].position - rope.nodes[i].position)) end
+        check(worst < 0.6, ('a second later no link stretched (longest %s m)'):format(fmt(worst)))
+        check(H.finite(rope), 'finite')
+    end
+    -- Tied on the roof by someone behind the edge: over it, away from them
+    H.reset()
+    H.config('xpbd')
+    H.addBox(roof.min, roof.max)
+    H.entity(W.pedId).pos = vec(0, 1.5, 13.0)
+    local rope = H.rope({ origin = { fixed = vec(0, 0.15, 12.05) }, start = vec(0, 0.15, 12.05), count = 63, link = 0.4 })
+    check(rope.nodes[#rope.nodes].position.z < 1.0 and rope.nodes[#rope.nodes].position.y < 0.0,
+        'tied from the roof: it hangs over the edge to the ground below')
+end)
+
+-- A link found across two faces makes an edge for the solver only where the faces really meet near it and bulge out
+-- (a ledge's corner). Seen in game (video 19-07-01): over a planter's rounded rim the rope stood up in a fold and lay
+-- in stiff straight pieces; two faces hit on things apart, or on the inside of a corner, made a line in the air that
+-- held the links out from it.
+test('link_edge_real_only', function()
+    local up, out = vec(0, 0, 1), vec(0, -1, 0)
+    local e = Rope.LinkEdge(vec(0, 0, 3.9), vec(0, 0.1, 4.0), up, vec(0, 0, 3.9), out, 0.4)
+    check(e and #(e - vec(0, 0, 4.0)) < 1e-6, "a ledge's corner: the edge where its top and face meet")
+    check(Rope.LinkEdge(vec(0, -0.2, 0.2), vec(0, -0.3, 0.0), up, vec(0, 0.0, 0.3), out, 0.4) == nil,
+        'the inside of a corner (floor and wall): no edge')
+    check(Rope.LinkEdge(vec(1.5, 0, 0.75), vec(0, 0, 1.0), up, vec(3, 0, 0.5), vec(-1, 0, 0), 0.4) == nil,
+        'two things apart (a box top, another box side 3 m on): no edge')
+    local a, b = vec(0, -math.sin(0.5), math.cos(0.5)), vec(0, math.sin(0.5), math.cos(0.5))
+    local r = 0.1   -- a rim rounded 0.1 m, hit either side of its top
+    local e1 = Rope.LinkEdge(vec(0, 0, 0.12), a * r, a, b * r, b, 0.4)
+    check(not e1 or math.abs(#e1 - r) < 0.03, 'two places on one rounded top: no edge, or one on the rim itself')
+    local c, d = vec(0, -1, 0), vec(0, 0, 1)
+    local e2 = Rope.LinkEdge(vec(0, -0.1, 0.1), c * r, c, d * r, d, 0.4)
+    check(e2 and #e2 < 0.2, 'a rounded corner (its face and its top): an edge by it, never off in the air')
+
+    -- Lifted off a face, a node keeps its speed along it (it slides off, never held where it was lifted)
+    H.reset()
+    H.config('xpbd')
+    H.addBox(vec(-3, -0.5, 0), vec(3, 0.5, 0.6))
+    local rope = H.rope({ origin = { fixed = vec(0, -2, 3) }, start = vec(0, -2, 3), count = 30, link = 0.4,
+        opts = { collide = { spacing = 1, sweep = true, clear = 0.08 } } })
+    -- laid straight across the planter, a little above it, and let fall
+    for i, node in ipairs(rope.nodes) do
+        if i > 1 then
+            local p = vec(0, -2 + (i - 1) * 0.3, math.max(3 - (i - 1) * 0.6, 0.75))
+            node.position, node.previousPosition = p, p
+        end
+    end
+    H.run(6.0, 60)
+    local high = 0
+    for i = 2, #rope.nodes do
+        local p = rope.nodes[i].position
+        local floor = (math.abs(p.x) < 3 and math.abs(p.y) < 0.5) and 0.6 or 0.0
+        -- a stretch lying level off what is under it (the hang from the tied end is steep)
+        local prev, nxt = rope.nodes[i - 1].position, (rope.nodes[i + 1] or rope.nodes[i]).position
+        if math.abs(prev.z - p.z) < 0.2 and math.abs(nxt.z - p.z) < 0.2 then high = math.max(high, p.z - floor) end
+    end
+    print(('  over a planter: highest node off what is under it %s m'):format(fmt(high)))
+    check(high < 0.35, 'nothing held up in the air over the planter')
+    check(H.finite(rope), 'finite')
+end)
+
+-- A rope dragged over a planter's rounded rim and let go (video 19-07-01): it settles, never flails. A link lying
+-- across a curved top keeps cutting it a little; putting the nearer node on the "edge" there was a jump of 15 cm
+-- every time, pulled back at once (9 to 12 m/s for seconds). The link is now moved just clear of the edge.
+test('rounded_rim_settles', function()
+    local W = H.world
+    local paths = {
+        { vec(-1, -2, 1), vec(-1, 1.0, 1.6), vec(1, 1.0, 1.6), vec(1, -2, 1), vec(0, -3, 1) },
+        { vec(0, -3, 1), vec(0, -0.6, 1), vec(2, -0.6, 1), vec(-2, -0.6, 1), vec(0, -3, 1) },
+    }
+    for k, path in ipairs(paths) do
+        H.reset()
+        H.config('xpbd')
+        -- a planter: its body, a flat top with both long edges rounded (radius 0.12), a wall behind it
+        H.addBox(vec(-3, -0.4, 0), vec(3, 0.4, 0.5))
+        H.addBox(vec(-3, -0.28, 0.5), vec(3, 0.28, 0.62))
+        H.addRod(-0.28, 0.5, 0.12, -3, 3)
+        H.addRod(0.28, 0.5, 0.12, -3, 3)
+        H.addBox(vec(-5, 2.0, 0), vec(5, 5, 9))
+        local hook = vec(0, 1.9, 9.05)
+        local ped = H.entity(W.pedId)
+        ped.pos = path[1]
+        local rope = H.rope({ origin = { fixed = hook }, start = hook, count = 50, link = 0.4,
+            opts = { collide = { spacing = 1, sweep = true, clear = 0.08, hangClear = 0.35 } } })
+        H.run(1.0, 60)
+        local hand = Rope.Grip.Hand(W.mySid)
+        Rope.Grip.Take(rope.serverRopeId, math.ceil(#(hand - hook) * 1.03 / 0.4) + 1)
+        for j = 2, #path do
+            local a, b, t = ped.pos, path[j], 0.0
+            H.run(2.0, 60, function()
+                t = t + 1 / 120
+                ped.pos = a + (b - a) * math.min(t, 1.0)
+                local g = Rope.Grip.Mine()
+                if g then Rope.Grip.Leash(rope, g, W.pedId, Rope.Grip.Hand(W.mySid)) end
+            end)
+        end
+        Rope.Grip.Release(true)
+        local prev, kicks, late = {}, 0, 0.0
+        local frame = 0
+        H.run(6.0, 60, function()
+            frame = frame + 1
+            local fast = 0.0
+            for i, node in ipairs(rope.nodes) do
+                if prev[i] then fast = math.max(fast, #(node.position - prev[i]) * 60) end
+                prev[i] = node.position
+            end
+            if fast > 6.0 then kicks = kicks + 1 end
+            if frame > 240 then late = math.max(late, fast) end
+        end)
+        print(('  dragged over it (%d): %d frames over 6 m/s after letting go, fastest in the last 2 s %s m/s')
+            :format(k, kicks, fmt(late)))
+        check(kicks <= 2, 'no flailing over the rounded rim (' .. kicks .. ' frames over 6 m/s)')
+        check(late < 0.5, 'at rest 4 s after letting go')
+        check(H.finite(rope), 'finite')
+    end
+end)
 
 for _, name in ipairs(order) do
     if not next(only) or only[name] then
