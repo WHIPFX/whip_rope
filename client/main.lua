@@ -79,11 +79,8 @@ local function hungFrom(rope)
     return false
 end
 
--- Each end's field names, made once (a resting rope is looked at every frame): the rope's (Rope.EndKey) and, for
--- what rope.rest keeps of it, Ref and At
+-- Each end's field names, made once: a resting rope is looked at every frame
 local KEY = Rope.EndKey
-local REST_KEY = {}
-for _, which in ipairs(ENDS) do REST_KEY[which] = { Ref = which .. 'Ref', At = which .. 'At' } end
 
 --- What an end is tied to (as Rope.AnchorThisFrame keys it): who holds it, where it is put down, or the car or prop.
 local function endRef(rope, which)
@@ -124,16 +121,15 @@ end
 
 local boxOf, boxesMeet = Rope.Geo.boxOf, Rope.Geo.boxesMeet
 
---- The rope begins to rest: what its ends are tied to and where, and its box, kept to look at (stillResting).
+--- The rope begins to rest: what each end is tied to and where (rope.rest.origin / .tail: type, ref, offset, at), and
+--- its box, kept to look at (stillResting).
 local function beginRest(rope)
-    local r = rope.rest or { box = {} }
+    local r = rope.rest or { box = {}, origin = {}, tail = {} }
     rope.rest = r
     for _, which in ipairs(ENDS) do
-        local K, R = KEY[which], REST_KEY[which]
-        r[K.Type] = rope[K.Type]
-        r[R.Ref] = endRef(rope, which)
-        r[K.Offset] = rope[K.Offset]
-        r[R.At] = Rope.AnchorThisFrame(rope, which)
+        local K, kept = KEY[which], r[which]
+        kept.type, kept.ref, kept.offset = rope[K.Type], endRef(rope, which), rope[K.Offset]
+        kept.at = Rope.AnchorThisFrame(rope, which)
     end
     boxOf(rope.nodes, 0.0, r.box)
     rope.resting = true
@@ -183,11 +179,11 @@ end
 local function stillResting(rope, boxes, count)
     local r = rope.rest
     for _, which in ipairs(ENDS) do
-        local K, R = KEY[which], REST_KEY[which]
-        if rope[K.Type] ~= r[K.Type] or endRef(rope, which) ~= r[R.Ref] or rope[K.Offset] ~= r[K.Offset] then
+        local K, kept = KEY[which], r[which]
+        if rope[K.Type] ~= kept.type or endRef(rope, which) ~= kept.ref or rope[K.Offset] ~= kept.offset then
             return false, 'an end held, tied or let go'
         end
-        local at, was = Rope.AnchorThisFrame(rope, which), r[R.At]
+        local at, was = Rope.AnchorThisFrame(rope, which), kept.at
         if (at == nil) ~= (was == nil) or (at and #(at - was) > REST_ANCHOR) then return false, 'an end moved' end
     end
     if hungFrom(rope) then return false, 'someone hangs off it' end

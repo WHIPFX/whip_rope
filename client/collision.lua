@@ -498,33 +498,32 @@ end
 -- Whether someone or a car moves, asked of the game once a frame however many resting ropes lie near them: every
 -- resting rope asks each frame (Rope.DisturbedNear), and ropes rest side by side (a car's tie-down straps).
 -- [entity] = true or false, for the frame `askedFrame` (Rope.Frame).
-local askedFrame, pedMoving, carMoving = -1, {}, {}
+local askedFrame, moving = -1, {}
 
 --- The answers kept for this frame, the last frame's dropped.
 local function thisFrame()
     if askedFrame == Rope.Frame then return end
     askedFrame = Rope.Frame
-    for e in pairs(pedMoving) do pedMoving[e] = nil end
-    for e in pairs(carMoving) do carMoving[e] = nil end
+    for e in pairs(moving) do moving[e] = nil end
 end
 
 --- Is this person there, alive, and moving or fallen?
 local function pedMoves(ped)
-    local moves = pedMoving[ped]
+    local moves = moving[ped]
     if moves == nil then
         moves = (DoesEntityExist(ped) and not IsEntityDead(ped) and (GetEntitySpeed(ped) >= 0.3 or IsPedRagdoll(ped)))
             and true or false
-        pedMoving[ped] = moves
+        moving[ped] = moves
     end
     return moves
 end
 
 --- Is this car there and moving?
 local function carMoves(veh)
-    local moves = carMoving[veh]
+    local moves = moving[veh]
     if moves == nil then
         moves = (DoesEntityExist(veh) and GetEntitySpeed(veh) > 0.2) and true or false
-        carMoving[veh] = moves
+        moving[veh] = moves
     end
     return moves
 end
