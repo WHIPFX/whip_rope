@@ -47,9 +47,10 @@ local function onTake(source, _, ropeId, which)
     if not rope then return refuse(source, ropeId, 'That rope is gone') end
     if rope[which].type == 'held' then return refuse(source, ropeId, 'Someone is holding that end') end
     if not mayHandle(source, rope) then return refuse(source, ropeId, "That rope isn't yours") end
-    if rope.opts and rope.opts.noTake then return refuse(source, ropeId, "That rope can't be picked up") end
+    local noTake = rope.opts and rope.opts.noTake
+    if noTake == true or noTake == which then return refuse(source, ropeId, "That rope can't be picked up") end
     if Ropes.heldBy(source) then return refuse(source, ropeId, 'Your hands are full') end
-    if Ropes.hanging[source] then return refuse(source, ropeId, 'Let go of the rope first') end
+    if Ropes.hanging[source] or Ropes.gripping[source] then return refuse(source, ropeId, 'Let go of the rope first') end
     -- A car only one game has: the server can't see it, so only that player may take it, and is believed
     local e = rope[which]
     local localCar = e.type == 'vehicle' and (e.netId or 0) == 0
@@ -212,12 +213,14 @@ end
 -- HANGING
 -- ============================================================================
 
+local CLIMB_SLACK = 0.5   -- nodes: what a climb may be ahead of the fastest climb (onHangMove)
+
 local function refuseHang(source, why)
     TriggerClientEvent('whip_rope:unhung', source, source)
     return false, why
 end
 
-local function onHang(source, _, ropeId, nodeIndex)
+local function onHang(source, _, ropeId, nodeIndex, steady)
     if not Config.PlayerHang.Enabled then return refuseHang(source, 'Hanging on ropes is off') end
     local rope = Ropes.all[ropeId]
     if not rope then return refuseHang(source, 'That rope is gone') end
@@ -225,19 +228,111 @@ local function onHang(source, _, ropeId, nodeIndex)
     if rope.opts and rope.opts.noHang then return refuseHang(source, "That rope can't be hung from") end
     if nodeIndex < 2 or nodeIndex > rope.nodes - 1 then return refuseHang(source) end
     if Ropes.heldBy(source) then return refuseHang(source, 'Your hands are full') end
+    if Ropes.gripping[source] then Ropes.ungrip(source, true) end   -- from holding it to hanging off it
     if not Ropes.near(source, rope) then return refuseHang(source, 'Too far away') end
     local ped = GetPlayerPed(source)
     if ped ~= 0 and GetVehiclePedIsIn(ped, false) ~= 0 then return refuseHang(source, 'Get out of the vehicle first') end
 
     -- One hang at a time: an earlier one ends first, so its listeners hear it
     if Ropes.hanging[source] then Ropes.unhang(source, true) end
-    Ropes.hanging[source] = { serverRopeId = ropeId, nodeIndex = nodeIndex }
-    TriggerClientEvent('whip_rope:hung', -1, source, ropeId, nodeIndex)
+    Ropes.hanging[source] = { serverRopeId = ropeId, nodeIndex = nodeIndex, at = nodeIndex + 0.0,
+        movedAt = GetGameTimer(), allowance = CLIMB_SLACK, steady = steady == true or nil }
+    TriggerClientEvent('whip_rope:hung', -1, source, ropeId, nodeIndex, nodeIndex + 0.0, steady == true)
     Ropes.changed('hang', rope, source)
+end
+
+--- The most nodes a second a climb goes on this rope: the faster way's speed over its link length, and half again
+--- (ping, and links squeezed short on their game: client/climb.lua).
+local function climbRate(rope)
+    local climb = Config.PlayerHang.Climb or {}
+    return math.max(tonumber(climb.UpSpeed) or 0.6, tonumber(climb.DownSpeed) or 1.2) / rope.link * 1.5
+end
+
+-- A climb refused: their game puts them back where the server has them on that rope
+local function refuseClimb(source, ropeId)
+    local hang = Ropes.hanging[source]
+    if hang and hang.serverRopeId == ropeId then TriggerClientEvent('whip_rope:hangMoved', source, source, hang.at) end
+    return false
+end
+
+-- Climbing: where along the rope they hang now (`at`, in nodes). Believed on the rope's hanging nodes and no faster
+-- than a climb goes: an allowance of nodes that fills at climbRate and each move spends, so many small moves go no
+-- further than one.
+local function onHangMove(source, _, ropeId, at)
+    local hang = Ropes.hanging[source]
+    local rope = Ropes.all[ropeId]
+    -- Not hanging on it (let go since, or a hang the server refused): nothing to put back
+    if not hang or hang.serverRopeId ~= ropeId or not rope then return false end
+    local climb = Config.PlayerHang.Climb
+    if not climb or climb.Enabled == false or Ropes.locked(rope) or (rope.opts and rope.opts.noHang) then
+        return refuseClimb(source, ropeId)
+    end
+    if at ~= at or at < 2 or at > rope.nodes - 1 then return refuseClimb(source, ropeId) end
+    local now, rate = GetGameTimer(), climbRate(rope)
+    local allowance = math.min(hang.allowance + rate * (now - hang.movedAt) / 1000.0, rate + CLIMB_SLACK)
+    local step = math.abs(at - hang.at)
+    if step > allowance then return refuseClimb(source, ropeId) end
+    hang.at, hang.movedAt, hang.allowance = at, now, allowance - step
+
+    -- Their own game moved it already
+    for _, id in ipairs(GetPlayers()) do
+        local target = tonumber(id)
+        if target ~= source then TriggerClientEvent('whip_rope:hangMoved', target, source, at) end
+    end
+    -- Listeners hear only of another node
+    local nodeIndex = math.floor(at + 0.5)
+    if nodeIndex ~= hang.nodeIndex then
+        hang.nodeIndex = nodeIndex
+        Ropes.changed('hangMove', rope, source)
+    end
+end
+
+-- A swinger's way (x, y on the ground, at most 1 long; 0, 0 as they stop), every Swing.SendMs while it goes on.
+-- Only a way is believed: each game pushes its own rope by it, Swing.Push at most.
+local function onHangSwing(source, _, ropeId, x, y)
+    local hang = Ropes.hanging[source]
+    local rope = Ropes.all[ropeId]
+    if not hang or hang.serverRopeId ~= ropeId or not rope then return false end
+    local swing = Config.PlayerHang.Swing
+    if not swing or swing.Enabled == false or Ropes.locked(rope) or (rope.opts and rope.opts.noHang) then return false end
+    local len = math.sqrt(x * x + y * y)
+    if len > 1.0 then x, y = x / len, y / len end
+    for _, id in ipairs(GetPlayers()) do
+        local target = tonumber(id)
+        if target ~= source then TriggerClientEvent('whip_rope:hangSwung', target, source, x, y) end
+    end
 end
 
 local function onUnhang(source)
     Ropes.unhang(source, true)
+end
+
+-- Gripping a rope anywhere along it, standing (Config.Grip): believed near the rope, hands free, not hanging. Their
+-- game holds the node already; every other game is told, and holds it to their hand too.
+local function refuseGrip(source, why)
+    TriggerClientEvent('whip_rope:gripped', source, source, 0, 0)
+    return false, why
+end
+local function onGrip(source, _, ropeId, nodeIndex)
+    if not Config.Grip or Config.Grip.Enabled == false then return refuseGrip(source, 'Gripping ropes is off') end
+    local rope = Ropes.all[ropeId]
+    if not rope then return refuseGrip(source, 'That rope is gone') end
+    if Ropes.locked(rope) or (rope.opts and rope.opts.noTake == true) then return refuseGrip(source) end
+    if nodeIndex < 2 or nodeIndex > rope.nodes - 1 then return refuseGrip(source) end
+    if Ropes.heldBy(source) then return refuseGrip(source, 'Your hands are full') end
+    if Ropes.hanging[source] then return refuseGrip(source, 'Let go of the rope first') end
+    if not Ropes.near(source, rope) then return refuseGrip(source, 'Too far away') end
+    local ped = GetPlayerPed(source)
+    if ped ~= 0 and GetVehiclePedIsIn(ped, false) ~= 0 then return refuseGrip(source, 'Get out of the vehicle first') end
+    Ropes.gripping[source] = { serverRopeId = ropeId, nodeIndex = nodeIndex }
+    for _, id in ipairs(GetPlayers()) do
+        local target = tonumber(id)
+        if target ~= source then TriggerClientEvent('whip_rope:gripped', target, source, ropeId, nodeIndex) end
+    end
+    Ropes.changed('grip', rope, source)
+end
+local function onUngrip(source)
+    Ropes.ungrip(source, true)
 end
 
 -- A shooter's game says it shot a hanging player: believed if the target hangs and the shooter is someone else,
@@ -368,13 +463,18 @@ end
 local function onReady(source, _, restarted)
     if restarted then
         Ropes.unhang(source)
+        Ropes.ungrip(source)
         Keepers.resend(source)
     end
     for _, rope in pairs(Ropes.all) do
         TriggerClientEvent('whip_rope:spawned', source, Ropes.payload(rope))
     end
     for hangingSource, hang in pairs(Ropes.hanging) do
-        TriggerClientEvent('whip_rope:hung', source, hangingSource, hang.serverRopeId, hang.nodeIndex)
+        TriggerClientEvent('whip_rope:hung', source, hangingSource, hang.serverRopeId, hang.nodeIndex, hang.at,
+            hang.steady == true)
+    end
+    for gripSource, grip in pairs(Ropes.gripping) do
+        TriggerClientEvent('whip_rope:gripped', source, gripSource, grip.serverRopeId, grip.nodeIndex)
     end
 end
 
@@ -417,10 +517,29 @@ Whip.register(function()
     SE('hang', {
         rateLimit = 500, burst = 3,
         onReject = function(src) TriggerClientEvent('whip_rope:unhung', src, src) end,
-        params = { ID, { 'nodeIndex', 'id', 1, 4096 } },
+        -- steady: taken hold of calmly, the body starts in the climbing pose (optional: older games send none)
+        params = { ID, { 'nodeIndex', 'id', 1, 4096 }, { 'steady', 'bool', false } },
     }, onHang)
+    -- A climber's place on the rope: every Climb.SendMs (200 by default) while they move, and once as they stop
+    -- A swinger's way: as it changes, and every Swing.SendMs (150 by default) while it goes on
+    SE('hangSwing', {
+        rateLimit = 60, burst = 6, sheet = 'light',
+        params = { ID, { 'x', 'number', -1.0, 1.0 }, { 'y', 'number', -1.0, 1.0 } },
+    }, onHangSwing)
+    SE('hangMove', {
+        rateLimit = 100, burst = 4, sheet = 'light',
+        onReject = function(src, _, raw) refuseClimb(src, tonumber(type(raw) == 'table' and raw[1])) end,
+        params = { ID, { 'at', 'number', 2.0, 4096.0 } },
+    }, onHangMove)
     -- Letting go must never be refused: down, dead or not, however often
     SE('unhang', { rateLimit = false, whileDead = true }, onUnhang)
+    SE('grip', {
+        rateLimit = 300, burst = 3,
+        onReject = function(src) TriggerClientEvent('whip_rope:gripped', src, src, 0, 0) end,
+        params = { ID, { 'nodeIndex', 'id', 1, 4096 } },
+    }, onGrip)
+    -- letting go is never refused
+    SE('ungrip', { rateLimit = false, whileDead = true }, onUngrip)
     -- At most one a second for each player shot at (the client's), a few people hanging at once
     SE('shot', { rateLimit = 200, burst = 5, params = { { 'target', 'id', 1, 2147483647 } } }, onShot)
 

@@ -4,7 +4,7 @@
 -- moves the bodies for the frame. Natives with no stand-in return nil and are counted in H.unknown.
 
 local H = {
-    unknown = {}, events = {}, notices = {},
+    unknown = {}, events = {}, notices = {}, keys = {},
     -- What the drawing natives were asked (counts by name), the triangles drawn this frame, the GTA ropes made
     calls = {}, tris = {}, ropes = {}, objects = {},
     ropeDataLeft = 100,   -- rope types REGISTER_ROPE_DATA still takes (0: the game's pool is full)
@@ -21,7 +21,8 @@ local function vec(x, y, z) return setmetatable({ x = x or 0.0, y = y or 0.0, z 
 V.__add = function(a, b) return vec(a.x + b.x, a.y + b.y, a.z + b.z) end
 V.__sub = function(a, b) return vec(a.x - b.x, a.y - b.y, a.z - b.z) end
 V.__mul = function(a, b)
-    if type(a) == 'number' then return vec(b.x * a, b.y * a, b.z * a) end
+    -- FiveM for GTA V Enhanced has no number * vector (only vector * number): refused here too
+    if type(a) == 'number' then error('number * vector: write vector * number', 2) end
     if type(b) == 'number' then return vec(a.x * b, a.y * b, a.z * b) end
     return vec(a.x * b.x, a.y * b.y, a.z * b.z)
 end
@@ -53,10 +54,12 @@ H.world = W
 function H.reset()
     W.ms, W.t, W.frameDt = 1000.0, 0.0, 1 / 60
     W.boxes, W.entities, W.nextId, W.netToEntity = {}, {}, 100, {}
+    W.rods = {}
     W.handPos = vec(0, 0, 1.2)
     W.cam = vec(2.5, -6.0, 5.0)
     W.hours = 12
-    H.events, H.notices = {}, {}
+    H.events, H.notices, H.keys = {}, {}, {}
+    W.camHeading = 0.0
     H.calls, H.tris, H.ropes, H.objects = {}, {}, {}, {}
     H.ropeDataLeft = 100
     if Rope then
@@ -74,6 +77,8 @@ end
 
 --- A box the rope and probes collide with (a wall, a post).
 function H.addBox(min, max) W.boxes[#W.boxes + 1] = { min = min, max = max } end
+--- A round bar along x (a planter's rounded rim, a kerb): its axis at (y, z), radius r, from x0 to x1.
+function H.addRod(y, z, r, x0, x1) W.rods = W.rods or {}; W.rods[#W.rods + 1] = { y = y, z = z, r = r, x0 = x0, x1 = x1 } end
 
 function H.addEntity(e)
     local id = W.nextId
@@ -229,6 +234,21 @@ local function probe(x1, y1, z1, x2, y2, z2)
         local t, n = rayBox(o, d, b, best or 1.0)
         if t and t >= 0 and (not best or t < best) then best, bn = t, n end
     end
+    for _, c in ipairs(W.rods or {}) do
+        -- where the ray enters the bar (from outside it)
+        local oy, oz = o.y - c.y, o.z - c.z
+        local A = d.y * d.y + d.z * d.z
+        local B = 2 * (oy * d.y + oz * d.z)
+        local C = oy * oy + oz * oz - c.r * c.r
+        local disc = B * B - 4 * A * C
+        if A > 1e-12 and C > 0 and disc >= 0 then
+            local t = (-B - math.sqrt(disc)) / (2 * A)
+            local x = o.x + d.x * t
+            if t >= 0 and t <= (best or 1.0) and x >= c.x0 and x <= c.x1 then
+                best, bn = t, vec(0, (oy + d.y * t) / c.r, (oz + d.z * t) / c.r)
+            end
+        end
+    end
     if best then return true, o + d * best, bn end
     return false, vec(0, 0, 0), vec(0, 0, 0)
 end
@@ -296,6 +316,9 @@ N.IsEntityAVehicle = function(e) local x = ent(e); return x ~= nil and x.kind ==
 N.GetEntityModel = function(e) local x = ent(e); return x and (x.model or 1) or 0 end
 N.GetPedBoneIndex = function() return 0 end
 N.GetWorldPositionOfEntityBone = function(e) if e == W.pedId then return W.handPos end return N.GetEntityCoords(e) end
+-- A ped's hand: 0.4 m above its centre (the grip's tests)
+N.GetPedBoneCoords = function(e) local p = N.GetEntityCoords(e); return vec(p.x, p.y, p.z + 0.4) end
+N.SetEntityCoordsNoOffset = function(e, x, y, z) local en = ent(e); if en then en.pos = vec(x, y, z) end end
 N.GetGamePool = function(pool)
     -- The people about (CPed): every entity of kind 'ped' a test added (the player's own is not one)
     local out = {}
@@ -338,9 +361,15 @@ N.CreateThread = function(fn)
         H.inThread = was
     end
 end
+
 N.SetTimeout = function() end
-N.RegisterNetEvent = function() end
-N.AddEventHandler = function() end
+-- Kept by name, for a test to call (H.handlers); RegisterNetEvent with a handler too, as on a real game
+H.handlers = {}
+N.AddEventHandler = function(name, fn)
+    H.handlers[name] = H.handlers[name] or {}
+    table.insert(H.handlers[name], fn)
+end
+N.RegisterNetEvent = function(name, fn) if fn then N.AddEventHandler(name, fn) end end
 N.RegisterCommand = function() end
 N.RegisterKeyMapping = function() end
 N.TriggerEvent = function(name, ...) H.events[#H.events + 1] = { name = name, args = { ... }, local_ = true } end
@@ -356,6 +385,9 @@ N.LoadResourceFile = function(_, path)
 end
 N.GetResourceState = function() return 'started' end
 N.IsDisabledControlJustPressed = function() return false end
+-- The keys a test holds down (H.keys[control] = true), and where its camera looks (W.camHeading, degrees)
+N.IsDisabledControlPressed = function(_, control) return H.keys[control] == true end
+N.GetGameplayCamRot = function() return vec(0, 0, W.camHeading or 0.0) end
 N.DrawLine = function() end
 N.DrawMarker = function() end
 
@@ -466,7 +498,8 @@ H.root = ROOT
 local CLIENT = {
     'config.lua', 'shared/settings.lua',
     'client/state.lua', 'client/physics.lua', 'client/xpbd.lua', 'client/collision.lua', 'client/contact.lua',
-    'client/classic.lua', 'client/mesh.lua', 'client/attach.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua', 'client/interaction.lua', 'client/sync.lua',
+    'client/classic.lua', 'client/mesh.lua', 'client/attach.lua', 'client/visuals.lua', 'client/hang_ragdoll.lua',
+    'client/interaction.lua', 'client/climb.lua', 'client/swing.lua', 'client/grip.lua', 'client/hands.lua', 'client/sync.lua',
     'client/drag.lua', 'client/keep.lua', 'client/ui.lua', 'client/main.lua', 'client/api.lua',
     'client/bench.lua',
 }

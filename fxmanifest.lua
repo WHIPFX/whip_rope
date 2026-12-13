@@ -25,6 +25,10 @@ client_scripts {
     'client/visuals.lua',      -- the rope's look, and someone hanging off it
     'client/hang_ragdoll.lua', -- someone hanging off it as a ragdoll (Config.PlayerHang.Style)
     'client/interaction.lua',  -- making, grabbing, tying, untying and hanging
+    'client/climb.lua',        -- climbing up and down a rope you hang off (Config.PlayerHang.Climb)
+    'client/swing.lua',        -- swinging on a rope you hang off (Config.PlayerHang.Swing)
+    'client/grip.lua',         -- gripping a rope anywhere along it, standing (Config.Grip)
+    'client/hands.lua',        -- the rope drawn through the fist that holds it (Config.Hands)
     'client/sync.lua',         -- keeps every player's rope the same
     'client/drag.lua',         -- a held end pulled: dragged along behind a car, or out of your hands
     'client/keep.lua',         -- takes control of what this player pulls
@@ -49,7 +53,7 @@ files {
     'client/classic/*.lua',
 }
 
--- the rope piece models (in stream/)
+-- the rope piece models, and the climb animation whip_rope_climb.ycd (in stream/)
 data_file 'DLC_ITYP_REQUEST' 'stream/whip_rope_seg.ytyp'
 
 dependencies { 'whip_core' }

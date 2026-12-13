@@ -156,9 +156,56 @@ exports('GetRopeNode', function(id, index)
     return { x = p.x, y = p.y, z = p.z }
 end)
 
---- Hang this game's player off rope `id` from `node` (2 .. last but one; nearest if nil): true, or false and why.
-exports('HangOnRope', function(id, node)
-    return Rope.HangOnRope(tonumber(id), node)
+--- Hang this game's player off rope `id` from `node` (2 .. last but one; nearest if nil). `opts.steady`: start in the
+--- climbing pose, not as the hang Style (taken hold of from a ledge). true, or false and why.
+exports('HangOnRope', function(id, node, opts)
+    return Rope.HangOnRope(tonumber(id), node, opts)
+end)
+
+--- This game's player picks up end `which` ('origin' | 'tail') of rope `id` (the rope's take rules apply): true, or
+--- false and why. For a resource that offers its own prompts (CreateRope prompts = false).
+exports('TakeRopeEnd', function(id, which)
+    if which ~= 'origin' and which ~= 'tail' then return false, "which is 'origin' or 'tail'" end
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    if not Rope.CanTakeEnd(rope.serverRopeId, which) then return false, 'that end may not be taken now' end
+    return Rope.TakeEnd(rope.serverRopeId, which)
+end)
+
+--- The node of rope `id` nearest `pos` ({ x, y, z }) that can be hung from (never an end): index, { x, y, z }, metres;
+--- or false and why.
+exports('NearestRopeNode', function(id, pos)
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    if type(pos) ~= 'table' and type(pos) ~= 'vector3' then return false, 'pos is { x, y, z }' end
+    local p = vector3(pos.x, pos.y, pos.z)
+    local best, bestI = math.huge, nil
+    for i = 2, #rope.nodes - 1 do
+        local d = #(p - rope.nodes[i].position)
+        if d < best then best, bestI = d, i end
+    end
+    if not bestI then return false, 'too short a rope' end
+    local q = rope.nodes[bestI].position
+    return bestI, { x = q.x, y = q.y, z = q.z }, best
+end)
+
+--- This game's player grips rope `id` anywhere along it, standing (Config.Grip): at `node` (2 .. last but one), or
+--- the node nearest their hand within Config.Grip.Reach. true, or false and why.
+exports('GripRope', function(id, node)
+    local rope = Rope.GetRopeByServerId(tonumber(id))
+    if not rope then return false, 'no such rope here' end
+    return Rope.Grip.Take(rope.serverRopeId, node)
+end)
+
+--- The rope this game's player grips: { ropeId, node }, or false.
+exports('GetGripState', function()
+    local g = Rope.Grip.Mine()
+    return g and { ropeId = g.serverRopeId, node = g.nodeIndex } or false
+end)
+
+--- This game's player lets go of the rope they grip: true, or false when they grip none.
+exports('ReleaseRopeGrip', function()
+    return Rope.Grip.Release(true)
 end)
 
 --- This game's player lets go of the rope they hang from: true, or false when they hang from none.
@@ -166,18 +213,25 @@ exports('LetGoOfRope', function()
     return Rope.DetachPlayerFromRope(true)
 end)
 
---- This game's player's hang: { hanging = false }, or its rope, node, body, tie and rearm/retie counts.
+--- This game's player climbs the rope they hang from without their keys: `dir` 1 up, -1 down, 0 their own keys
+--- again (letting go ends it too). true, or false and why.
+exports('ClimbRope', function(dir)
+    return Rope.Climb.Drive(dir)
+end)
+
+--- This game's player's hang: { hanging = false }, or its rope, node, where along the rope (`at`, in nodes; `nodePos`
+--- is that point), whether its body climbs, its body, tie and rearm/retie counts.
 exports('GetHangState', function()
     local me = Rope.MyServerId()
     local h = Rope.HangingPlayers[me]
     if not h then return { hanging = false } end
     local rope = Rope.System.ropes[h.serverRopeId]
-    local node = rope and rope.nodes[h.nodeIndex]
     local c = Rope.Clones[me]
     local rig = c and c.rig
-    local p = node and node.position
+    local p = rope and Rope.HangPoint(rope, h)
     return {
         hanging = true, rope = h.serverRopeId, node = h.nodeIndex,
+        at = h.at or h.nodeIndex, climbing = h.climbing == true, stamina = Rope.Climb.Stamina() or false,
         nodePos = p and { x = p.x, y = p.y, z = p.z } or false,
         ownBody = Rope.HangOwnBody == true,
         body = c and c.ped or false,

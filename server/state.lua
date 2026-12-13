@@ -15,7 +15,9 @@
 
 Ropes = {
     all = {},        -- [id] = rope
-    hanging = {},    -- [source] = { serverRopeId, nodeIndex }
+    -- [source] = { serverRopeId, nodeIndex, at (where along the rope, in nodes: climbing moves it), movedAt, allowance }
+    hanging = {},
+    gripping = {},   -- [source] = { serverRopeId, nodeIndex }: standing, a node of it in the hand (Config.Grip)
     owed = {},       -- [charId] = ropes to hand back when they are next in (also in the resource's KVP)
     nextId = 1,
     ENDS = { 'origin', 'tail' },   -- a rope's two ends, for loops over them (never changed)
@@ -178,7 +180,8 @@ end
 
 local listeners = {}
 
---- fn(what, rope, source) on every change: 'ends', 'hang', 'unhang', 'stretched' (past its watch) or 'removed'.
+--- fn(what, rope, source) on every change: 'ends', 'hang', 'hangMove' (climbed to another node), 'unhang',
+--- 'stretched' (past its watch) or 'removed'.
 function Ropes.onChange(fn) listeners[#listeners + 1] = fn end
 
 --- Tell every listener. One that fails is printed; the rest still hear it.
@@ -239,6 +242,17 @@ function Ropes.unhang(source, notThem)
     return true
 end
 
+--- Off any rope they grip. `notThem`: they let go themselves, so their game is not told.
+function Ropes.ungrip(source, notThem)
+    if not Ropes.gripping[source] then return false end
+    Ropes.gripping[source] = nil
+    for _, id in ipairs(GetPlayers()) do
+        local target = tonumber(id)
+        if not (notThem and target == source) then TriggerClientEvent('whip_rope:gripped', target, source, 0, 0) end
+    end
+    return true
+end
+
 --- Let go of the rope end they hold (loose where it is); never a locked rope's, which its resource moves.
 function Ropes.letGo(source)
     local rope, which = Ropes.heldBy(source, true)
@@ -255,6 +269,9 @@ function Ropes.remove(ropeId, why)
     if not rope then return false end
     for src, hang in pairs(Ropes.hanging) do
         if hang.serverRopeId == ropeId then Ropes.hanging[src] = nil end
+    end
+    for src, grip in pairs(Ropes.gripping) do
+        if grip.serverRopeId == ropeId then Ropes.gripping[src] = nil end
     end
     Ropes.all[ropeId] = nil
     TriggerClientEvent('whip_rope:despawned', -1, ropeId)
@@ -307,6 +324,7 @@ end
 --- Config.Item.GiveBackOnLogout). Safe to run twice.
 function Ropes.playerGone(source)
     Ropes.unhang(source)
+    Ropes.ungrip(source)
     Ropes.letGo(source)
     for _, rope in pairs(Ropes.all) do
         local o, t = rope.origin.localTo == source, rope.tail.localTo == source

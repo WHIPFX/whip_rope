@@ -60,6 +60,9 @@ Config.Drag = {
 Config.Debug = false              -- prints, and the overlay (/ropedebug toggles it for yourself)
 Config.DrawDebugLines = false     -- lines between the nodes
 Config.DrawDebugSpheres = false   -- a sphere at each node
+-- Every this many seconds (and as ropes come and go) the client log gets a line of what whip_rope has alive: ropes,
+-- their pieces, stand-ins, anchors, and handles that no longer name anything (to read a crash's log by). 0: never.
+Config.LogCensus = 0
 
 -- The rope itself
 
@@ -265,6 +268,30 @@ Config.Grab = {
     GrabRadius = 1.5,   -- metres from an end its prompt is offered within
 }
 
+-- Gripping a rope anywhere along it (client/grip.lua): standing, one node held in the hand, both sides hanging from it.
+-- The part of the rope to a tied end is a leash: no further from that end than the rope between it and the hand.
+-- A resource offers the grip (export GripRope); a rope whose ends may not be taken (take = false) may not be gripped.
+Config.Grip = {
+    Enabled = true,
+    Reach = 1.6,        -- m from the hand to the rope
+    Bone = 57005,       -- the hand (SKEL_R_Hand)
+    LetGoKey = 73,      -- X
+    -- The leash: the rope between the end and the hand, times this. Over 1 the hand stretches the rope, and hanging off
+    -- it from there lets the stretch fling the body (1.05 threw it 2 m up in tests/run.lua grip_to_hang)
+    LeashSlack = 1.0,
+    HoldWalk = true,    -- gripping walks as holding an end does (Config.Holding: its walk, closed fist, and top speed)
+}
+
+-- The rope drawn through the fist that holds it (climbing, hanging, holding an end or gripping it): drawing only
+Config.Hands = {
+    Enabled = true,
+    Hang = true,        -- hanging or climbing
+    Hold = true,        -- holding an end, or gripping it along its length
+    GripRadius = 0.024, -- m: the rope's radius plus half a finger (as the climb animation was made)
+    MaxSnap = 0.6,      -- m: a hand further than this from the rope does not pull it to itself
+    Bend = 0.35,        -- m along the rope either side of the fist that bends with it (0: one point, a sharp corner)
+}
+
 Config.PlayerHang = {
     Enabled = true,
     GrabRadius = 1.5,   -- metres from the rope its Hang prompt is offered within
@@ -276,6 +303,9 @@ Config.PlayerHang = {
     ShotKnocksOff = true,
     ShotRagdollMs = 3000,
 
+    -- Every hang starts in the climbing pose, both hands on the rope (as a resource's `steady` hang does); the rope
+    -- swaying hard under them (Climb.Sway) makes them hang as Style says. false: only `steady` hangs start so
+    Steady = false,
     -- How a hanging player looks: 'ragdoll' (GTA's body physics, hanging by the right hand) or 'animation' (a loop)
     Style = 'ragdoll',
     -- The ragdoll's behaviour: 'balance' (keeps trying to find its feet), 'relax' (limp) or 'script' (not for online use)
@@ -292,6 +322,52 @@ Config.PlayerHang = {
     DangleMessage = 0,
     -- With the grab on: 'right' or 'both' hands on the rope
     GrabHands = 'right',
+
+    -- Climbing the rope you hang from: forward climbs up it, back climbs down. "Up" is the way along the rope that
+    -- rises from where you hang; on a level stretch, the way you look. The ends are never climbed onto.
+    Climb = {
+        Enabled = true,
+        UpSpeed = 0.6,      -- m/s along the rope
+        DownSpeed = 1.2,    -- m/s along the rope
+        -- Still this long (ms), the body goes back from the climb animation to its Style above (with HoldPose: only
+        -- once the rope also sways, below)
+        SettleMs = 1000,
+        -- A climber who stops holds the climbing pose, hands on the rope, rather than going back to its Style. Only
+        -- the rope swaying under them (Sway) makes them hang as Style says again; climbing again takes the pose back.
+        HoldPose = true,
+        -- m/s: where they hang moving this fast (a tied end moved, a car or helicopter pulling it, a swing) for
+        -- SwayMs, a still climber loses the pose. false: never; they swing in the pose, both hands on the rope (only
+        -- a shot or letting go makes them limp)
+        Sway = false,
+        SwayMs = 300,
+        -- In the pose, the body hangs along the rope above their hands, not upright: it leans as the rope swings,
+        -- eased over LagS seconds (its inertia), never more than MaxDeg from upright. false: always upright
+        Lean = { MaxDeg = 50.0, LagS = 0.15 },
+        -- Climbing tires (false: it never does). A full bar climbs UpCost a metre up and DownCost a metre down
+        -- (100 = full): as set, 50 m up and 50 m down on one bar. Empty, they can only climb down. It fills again
+        -- at Regen a second while off the rope.
+        Stamina = { UpCost = 1.4, DownCost = 0.5, Regen = 10.0 },
+        -- How often a climbing player's game tells the server where on the rope it is (ms); other games ease
+        -- between what they are told
+        SendMs = 200,
+    },
+    -- Swinging on the rope you hang from: holding sprint, the move keys push where you hang the way they point from
+    -- the camera, so the rope swings; let go and it swings on and settles. A swing keeps the climbing pose.
+    -- Grabbing a rope in the air: jumping or falling past one, the interact key takes hold of the node nearest the
+    -- hands (prompts are not offered in the air, so this is the key alone)
+    AirGrab = {
+        Enabled = true,
+        Radius = 1.4,       -- m from the hands to the rope
+        HandsUp = 0.5,      -- the hands: this far above the ped's centre
+        Key = 38,           -- E (INPUT_PICKUP)
+    },
+    Swing = {
+        Enabled = true,
+        Push = 3.0,         -- m/s² given to where you hang, the way the keys point
+        MaxSpeed = 3.5,     -- m/s: where you hang going this fast, the keys push no more
+        -- How often a swinging player's game tells the server the way (ms), and as it changes
+        SendMs = 150,
+    },
 }
 
 -- Pulling (the rope tows what it is tied to). Pulls are the acceleration they give a BaseMass (1.5 t) car, in m/s².

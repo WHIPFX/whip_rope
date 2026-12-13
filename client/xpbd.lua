@@ -149,7 +149,8 @@ local function writeNodes(rope, s)
     end
 end
 
---- The node a player hangs from on this rope, and how many hang there: [index] = count.
+--- The node a player hangs from on this rope, and how many hang there: [index] = count. Someone between two nodes
+--- (climbing: `at`) is shared between them by how near each is, so their weight moves along the rope without a jolt.
 local function hangers(rope)
     local out = nil
     local id = rope.serverRopeId
@@ -157,7 +158,15 @@ local function hangers(rope)
     for _, h in pairs(Rope.HangingPlayers) do
         if h.serverRopeId == id and h.nodeIndex then
             out = out or {}
-            out[h.nodeIndex] = (out[h.nodeIndex] or 0) + 1
+            local at = h.at or h.nodeIndex
+            local i = math.floor(at)
+            local far = at - i
+            if far > 0.0 and i + 1 < #rope.nodes then
+                out[i] = (out[i] or 0) + 1.0 - far
+                out[i + 1] = (out[i + 1] or 0) + far
+            else
+                out[h.nodeIndex] = (out[h.nodeIndex] or 0) + 1
+            end
         end
     end
     return out
@@ -255,10 +264,11 @@ function X.Begin(rope, dt)
     s.h = X.StepTime(dt) / s.substeps
     s.pending = false
 
-    -- People walking through it and explosions push the nodes (their push becomes speed below)
+    -- People walking through it, explosions and swinging hangs push the nodes (their push becomes speed below)
     local cost = WhipCost.start()
     Rope.ApplyPlayerInteraction(rope, dt)
     Rope.ApplyExplosionInteraction(rope, dt)
+    Rope.Swing.Push(rope, dt)
     WhipCost.stop('rope: step, people + explosions', cost)
 
     cost = WhipCost.start()
@@ -320,6 +330,26 @@ function X.Begin(rope, dt)
             w[i] = 0.0
         end
     end
+    -- Gripped nodes (client/grip.lua): held in a hand like a held end, swept from where they were to the hand
+    Rope.Grip.Unpin(rope)
+    local gripped = Rope.Grip.On(rope)
+    s.grips = gripped
+    if gripped then
+        rope.gripPinned = {}
+        for _, g in ipairs(gripped) do
+            local i = g.i
+            local from = nodes[i].position
+            if #(g.at - from) > 2.0 then from = g.at end
+            g.sx, g.sy, g.sz = from.x, from.y, from.z
+            g.tx, g.ty, g.tz = g.at.x, g.at.y, g.at.z
+            x[i], y[i], z[i] = from.x, from.y, from.z
+            vx[i], vy[i], vz[i] = (g.at.x - from.x) / dt, (g.at.y - from.y) / dt, (g.at.z - from.z) / dt
+            w[i] = 0.0
+            nodes[i].pinned = true
+            nodes[i].ground = nil
+            rope.gripPinned[i] = true
+        end
+    end
 
     -- Two games: the far end is put on the line halfway between what each game sees (Rope.Phys.sharedSpan)
     local e1, e2 = s.ends[1], s.ends[2]
@@ -335,6 +365,8 @@ function X.Begin(rope, dt)
     local L = (n - 1) * link
     s.L, s.link = L, link
     s.hard = (rope.opts and tonumber(rope.opts.maxStretch)) or cfg.hard
+    -- The edges it lies over (client/collision.lua sweepLinks finds them): kept out of in every substep
+    s.edges = rope.edges
     s.tethered = e1.role ~= 'loose' and e2.role ~= 'loose'
     if not s.tethered then
         -- Let go: the stretch it had comes back out of the links over the next steps (its snap-back)
@@ -419,6 +451,68 @@ local function dampPair(s, i, j, cx, cy, cz)
     if ej and ej.role ~= 'loose' then onEnd(ej, -cut, ux, uy, uz, -1.0, h) end
 end
 
+--- The edges the rope lies over (rope.edges: client/collision.lua sweepLinks), as constraints: the links near each
+--- edge kept `r` off it. Each edge is where two faces meet (`n1`, `n2` their normals, `p` a point on it, `t` along it,
+--- `d` out between them). A link's point nearest the edge, in front of both faces, is kept `r` from the edge; behind
+--- both (in the corner) it goes out through the nearer face. In front of one face only it lies on that face: the ground and the walls
+--- see to it. The push is shared by the two nodes as the point lies between them, by their weights.
+local function edgeConstraints(s)
+    local x, y, z, w, n = s.x, s.y, s.z, s.w, s.n
+    for _, e in ipairs(s.edges) do
+        local p, t, n1, n2, d, r = e.p, e.t, e.n1, e.n2, e.d, e.r
+        for j = math.max(1, e.i - 1), math.min(n - 1, e.i + 1) do
+            local k = j + 1
+            local wa, wb = w[j], w[k]
+            if wa + wb > 0.0 then
+                -- the link's point nearest the edge's line
+                local ax, ay, az = x[j], y[j], z[j]
+                local bx, by, bz = x[k] - ax, y[k] - ay, z[k] - az
+                local qx, qy, qz = ax - p.x, ay - p.y, az - p.z
+                local bb = bx * bx + by * by + bz * bz
+                local bt = bx * t.x + by * t.y + bz * t.z
+                local den = bb - bt * bt
+                local u = 0.0
+                if den > 1e-9 then
+                    local qt = qx * t.x + qy * t.y + qz * t.z
+                    local qb = qx * bx + qy * by + qz * bz
+                    u = math.max(0.0, math.min(1.0, (bt * qt - qb) / den))
+                end
+                local cx, cy, cz = qx + bx * u, qy + by * u, qz + bz * u   -- the point, from p
+                local s1 = cx * n1.x + cy * n1.y + cz * n1.z
+                local s2 = cx * n2.x + cy * n2.y + cz * n2.z
+                local mx, my, mz, need = 0.0, 0.0, 0.0, 0.0
+                if s1 > 0.0 and s2 > 0.0 then
+                    -- in front of both: off the edge's line by at least r
+                    local along = cx * t.x + cy * t.y + cz * t.z
+                    local ox, oy, oz = cx - t.x * along, cy - t.y * along, cz - t.z * along
+                    local dist = math.sqrt(ox * ox + oy * oy + oz * oz)
+                    if dist < r and dist > 1e-6 then
+                        mx, my, mz, need = ox / dist, oy / dist, oz / dist, r - dist
+                    end
+                elseif s1 <= 0.0 and s2 <= 0.0 then
+                    -- in the corner: out through the nearer face, r past it (the least push that takes it out; out
+                    -- along d, between faces far from square, was metres a substep and flung the rope)
+                    if s1 >= s2 then
+                        mx, my, mz, need = n1.x, n1.y, n1.z, r - s1
+                    else
+                        mx, my, mz, need = n2.x, n2.y, n2.z, r - s2
+                    end
+                end
+                if need > 0.0 then
+                    local ca, cb = 1.0 - u, u
+                    local wsum = ca * ca * wa + cb * cb * wb
+                    if wsum > 1e-9 then
+                        local l = need / wsum
+                        local fa, fb = l * ca * wa, l * cb * wb
+                        x[j], y[j], z[j] = x[j] + mx * fa, y[j] + my * fa, z[j] + mz * fa
+                        x[k], y[k], z[k] = x[k] + mx * fb, y[k] + my * fb, z[k] + mz * fb
+                    end
+                end
+            end
+        end
+    end
+end
+
 --- One substep (k of the step's s.substeps), on the solve's own arrays (X.Solve reads and writes the nodes).
 local function substep(s, k)
     local cfg, h, n = s.cfg, s.h, s.n
@@ -462,6 +556,12 @@ local function substep(s, k)
             e.grip.left = s.gripCap
         else
             e.grip = nil
+        end
+    end
+    if s.grips then
+        for _, g in ipairs(s.grips) do
+            local i = g.i
+            x[i], y[i], z[i] = g.sx + (g.tx - g.sx) * t, g.sy + (g.ty - g.sy) * t, g.sz + (g.tz - g.sz) * t
         end
     end
     local grip1, grip2 = e1.grip, e2.grip
@@ -568,6 +668,9 @@ local function substep(s, k)
         end
     end
 
+    -- EDGES it lies over, after everything that pulls it
+    if s.edges then edgeConstraints(s) end
+
     -- Let go (an end loose), no node moves MAX_NODE_SPEED faster than its held end in a substep, corrections and all,
     -- so it springs back over a few frames. Not while held at both ends (it would hold back a rope caught on another).
     if not s.tethered then
@@ -672,6 +775,11 @@ function X.World(rope, dt)
                 wx, wy, wz = fvx + rx * m, fvy + ry * m, fvz + rz * m
             end
             vx[i], vy[i], vz[i] = wx, wy, wz
+            node.previousPosition = vector3(x[i] - wx * dt, y[i] - wy * dt, z[i] - wz * dt)
+        elseif rope.gripPinned and rope.gripPinned[i] then
+            -- In a hand: where it was a step ago at the hand's speed, so when the hand lets go (to hang off it, or just
+            -- lets go) it leaves at that speed, not at the speed from where it was before it was gripped
+            local wx, wy, wz = vx[i], vy[i], vz[i]
             node.previousPosition = vector3(x[i] - wx * dt, y[i] - wy * dt, z[i] - wz * dt)
         end
     end

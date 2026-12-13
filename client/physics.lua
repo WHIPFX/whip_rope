@@ -422,6 +422,8 @@ local IMPULSE_FELT = 0.5
 
 --- Hand a change in speed (m/s, world axes) to what an end is tied to; `whole`: scaled so a car feels all of it.
 local function push(rope, which, entity, isVehicle, wx, wy, wz, whole)
+    -- A push that is not a number (a rope whose numbers went bad), or on nothing, never reaches the game's physics
+    if wx ~= wx or wy ~= wy or wz ~= wz or not DoesEntityExist(entity) then return end
     if whole and isVehicle then
         local k = 1.0 / IMPULSE_FELT
         wx, wy, wz = wx * k, wy * k, wz * k
@@ -913,6 +915,8 @@ function Rope.StepBegin(rope, deltaTime)
     local cost = WhipCost.start()
     Rope.ApplyPlayerInteraction(rope, deltaTime)
     Rope.ApplyExplosionInteraction(rope, deltaTime)
+    Rope.Swing.Push(rope, deltaTime)
+    Rope.Grip.PinClassic(rope)
     ApplyHangingNodeForces(rope, deltaTime)
     WhipCost.stop('rope: step, people + explosions', cost)
 
