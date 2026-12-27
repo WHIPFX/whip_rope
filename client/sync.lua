@@ -163,11 +163,11 @@ local function wind()
             local now = GetGameTimer()
             for id, w in pairs(winding) do
                 if Rope.System.ropes[id] ~= w.rope then
-                    winding[id] = nil     -- gone, or built again from the server at its new length
+                    winding[id], w.rope.winding = nil, nil     -- gone, or built again from the server at its new length
                 else
                     local x = math.min(1.0, (now - w.at) / w.ms)
                     w.rope.linkLength = w.from + (w.to - w.from) * (x * x * (3.0 - 2.0 * x))
-                    if x >= 1.0 then winding[id] = nil end
+                    if x >= 1.0 then winding[id], w.rope.winding = nil, nil end
                 end
             end
             Wait(0)
@@ -180,13 +180,22 @@ RegisterNetEvent('whip_rope:length', function(serverRopeId, link, seconds)
     link, seconds = tonumber(link), tonumber(seconds) or 0
     local rope = Rope.System.ropes[serverRopeId]
     if not rope or not link or link <= 0 then return end
+    Rope.WakeRope(rope)   -- at rest or frozen, it lies anew at its new length
+    rope.shape = nil
     if seconds <= 0 then
-        winding[serverRopeId] = nil
+        winding[serverRopeId], rope.winding = nil, nil
         rope.linkLength = link
         return
     end
+    rope.winding = true   -- never at rest meanwhile (client/main.lua)
     winding[serverRopeId] = { rope = rope, from = rope.linkLength, to = link, at = GetGameTimer(), ms = seconds * 1000 }
     wind()
+end)
+
+-- How a rope froze on the first game near it: so here too
+RegisterNetEvent('whip_rope:shape', function(serverRopeId, shape)
+    local rope = Rope.System.ropes[serverRopeId]
+    if rope then Rope.FreezeAs(rope, shape) end
 end)
 
 -- A resource's rope's rules changed (SetRopeRules)

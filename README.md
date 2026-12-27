@@ -108,7 +108,8 @@ These need developer mode on (`/w`).
 
 Other resources make and control ropes through `exports.whip_rope`: `CreateRope`, `SetRopeEnd`, `SetRopeLength` (a
 winch: taken in or let out over a time), `SetRopeRules`, `RemoveRope` and `GetRope` on the server, and `GetRopeEndEntity` and `GetRopeTension` (each end's pull in newtons)
-on the client. Events such as `whip_rope:ropeStretched` report what happens to them. See **Rope Exports (whip_rope)**
+on the client. Events such as `whip_rope:ropeStretched` report what happens to them. A rope
+made with `freeze = true` (a hose left on the ground) falls once, then lies still for good and costs no physics. See **Rope Exports (whip_rope)**
 and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a complete example.
 
 ### Tests
@@ -116,7 +117,7 @@ and **Learning from rope** in WHIP's docs. whip_fuel's `server/hose.lua` is a co
 `lua54 tests/run.lua [name ...]` runs the rope's real client files headlessly against a small stand-in world
 (`tests/harness.lua`), with both engines: weights and tensions, towing, a hand's grip, snap-back, frame rates,
 switching engine mid-rope, snapping, a hose's hard length, the ground, ropes resting on each other, the looks and the
-settings page. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that
+settings page. `lua54 tests/freeze.lua` does the same for a rope that freezes. Set `ROPE_BASE` to another copy of the resource (a checkout of main) and `classic_unchanged` checks that
 the classic engine moves every node exactly as that copy does. `lua54 tests/syntax.lua <files>` parses files as CfxLua
 does; `lua54 tests/sweep.lua [filter]` runs some 25 scenarios in both engines and flags what looks wrong.
 

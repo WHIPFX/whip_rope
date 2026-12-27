@@ -168,6 +168,7 @@ function Ropes.payload(rope)
         link = rope.link,
         kind = rope.kind,
         opts = rope.opts,
+        shape = rope.shape,   -- how it froze (server/api.lua onFrozen): built so, not simulated
         resource = rope.byResource,   -- told on the holder's game when its end is pulled from their hands
     }
 end
@@ -191,6 +192,7 @@ end
 
 --- One end or both changed: tell every game, the keepers (server/keep.lua) and the listeners. `by`: who did it.
 function Ropes.sendEnds(rope, origin, tail, by)
+    rope.shape = nil   -- it falls and freezes afresh
     TriggerClientEvent('whip_rope:ends', -1, rope.id, {
         origin = origin and rope.origin or nil,
         tail = tail and rope.tail or nil,

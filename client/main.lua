@@ -31,6 +31,11 @@ local function weMoveEnd(rope, which)
     return Rope.Phys.movesHere(rope, which) and GetEntitySpeed(rope[which .. 'Entity']) >= MOVING
 end
 
+-- A rope its resource wants frozen once it has settled (CreateRope's `freeze`)
+local FREEZE_AFTER = 12000   -- ms after nobody holds it: frozen even if it still creeps
+local FREEZE_RANGE = 20.0    -- m: it falls only this near us, where the ground is sure to be loaded
+local function freezes(rope) return rope.opts ~= nil and rope.opts.freeze == true end
+
 -- One we hold or hang off, one tied to a moving car this game moves, or one with an end within SimulateRange; never
 -- one held or tied somewhere this game cannot see (its end would hang from nothing)
 local function shouldSimulate(rope, me, myId)
@@ -49,6 +54,7 @@ local function shouldSimulate(rope, me, myId)
     local nodes = rope.nodes
     a, b = a or nodes[1].position, b or nodes[#nodes].position
     local range = Config.Rope.SimulateRange or 120.0
+    if freezes(rope) and rope.originType ~= 'held' and rope.tailType ~= 'held' then range = math.min(range, FREEZE_RANGE) end
     return #(me - a) < range or #(me - b) < range
 end
 
@@ -59,6 +65,7 @@ end
 -- than REST_MOVE in REST_AFTER it RESTS: not stepped, pulled or drawn again until something could move it (an end
 -- moved, held, tied or let go; someone hanging off it; someone, a car or an explosion near it: Rope.DisturbedNear;
 -- another rope stepping near it). A rope held, hung from, springing back or resting on another never rests.
+-- One made with `freeze` rests for good: only an end moved, or its length, wakes it.
 
 -- Judged by how far nodes have gone, not their speed: a node lying still keeps a little Verlet speed from gravity and
 -- the ground's push back, and never reads as still by it.
@@ -95,8 +102,9 @@ end
 local function mayRest(rope)
     if rope.originType == 'held' or rope.tailType == 'held' then return false, 'an end is held' end
     if hungFrom(rope) then return false, 'someone hangs off it' end
+    if rope.winding then return false, 'it is taken in or let out' end
     if rope.isSnapBackActive or (rope.storedEnergy or 0) > 0.05 then return false, 'it is springing back' end
-    if rope.wrap then return false, 'it lies on another rope' end
+    if rope.wrap and not freezes(rope) then return false, 'it lies on another rope' end
     local nodes = rope.nodes
     local n = #nodes
     if n < 2 then return false, 'too short' end
@@ -132,15 +140,104 @@ local function beginRest(rope)
         kept.at = Rope.AnchorThisFrame(rope, which)
     end
     boxOf(rope.nodes, 0.0, r.box)
-    rope.resting = true
+    rope.resting, rope.freezeFrom = true, nil
     Rope.Util.DebugPrint('rope', rope.serverRopeId, 'is at rest')
+end
+
+-- How a frozen rope lies, told once to the server so every other game has it so at once (shape: every
+-- node in mm from its origin end, 3 numbers of 4 hex digits; server/api.lua checks it).
+local toTell, telling = {}, false   -- [rope] = true: one goes every TELL_MS (the server's rate limit)
+local TELL_MS = 300
+local BURIED_TRIES = 3
+
+local function shapeOf(rope)
+    local a, out = rope.originPosition, {}
+    for i, node in ipairs(rope.nodes) do
+        local d = node.position - a
+        for k, v in ipairs({ d.x, d.y, d.z }) do
+            local n = math.floor(v * 1000.0 + 0.5)
+            if n < -32768 or n > 32767 then return nil end
+            out[(i - 1) * 3 + k] = ('%04x'):format(n & 0xFFFF)
+        end
+    end
+    return table.concat(out)
+end
+
+--- Under a floor (it fell before the floor was loaded here)?
+local function buried(rope)
+    local under, flags = 0, Rope.WorldFlags(rope)
+    for _, node in ipairs(rope.nodes) do
+        local p = node.position
+        if Rope.SyncProbe(p.x, p.y, p.z + 0.6, p.x, p.y, p.z + 0.05, flags, 0) then under = under + 1 end
+    end
+    return under * 3 > #rope.nodes
+end
+
+local function tell(rope)
+    toTell[rope] = true
+    if telling then return end
+    telling = true
+    CreateThread(function()
+        while next(toTell) do
+            local r = next(toTell)
+            toTell[r] = nil
+            local shape = r.resting and not r.shape and Rope.System.ropes[r.id] == r and shapeOf(r)
+            if shape then TriggerServerEvent('whip_rope:frozen', r.serverRopeId, shape) Wait(TELL_MS) end
+        end
+        telling = false
+    end)
+end
+
+--- It has settled: at rest; a rope that freezes tells how it lies, or falls again if it went through the floor.
+local function settled(rope)
+    if freezes(rope) and rope.originType == 'fixed' and rope.tailType == 'fixed' then
+        if buried(rope) then
+            rope.buried = (rope.buried or 0) + 1
+            if rope.buried <= BURIED_TRIES then
+                rope.freezeFrom = nil
+                return Rope.SettleRope(rope)
+            end
+        else
+            rope.buried = nil
+            tell(rope)
+        end
+    end
+    beginRest(rope)
+end
+
+--- The rope frozen as `shape` has it, not simulated: true, or false when it cannot be.
+function Rope.FreezeAs(rope, shape)
+    if type(shape) ~= 'string' or not freezes(rope) or #shape ~= #rope.nodes * 12 or rope.winding then return false end
+    if rope.originType ~= 'fixed' or rope.tailType ~= 'fixed' then return false end
+    Rope.SettleRope(rope)
+    local a = rope.originPosition
+    for i, node in ipairs(rope.nodes) do
+        local v = {}
+        for k = 0, 2 do
+            local at = (i - 1) * 12 + k * 4 + 1
+            local n = tonumber(shape:sub(at, at + 3), 16) or 0
+            v[k + 1] = (n >= 32768 and n - 65536 or n) / 1000.0
+        end
+        local p = vector3(a.x + v[1], a.y + v[2], a.z + v[3])
+        node.position, node.previousPosition = p, p
+    end
+    beginRest(rope)
+    -- (its ends as they are, not as last read this frame)
+    rope.rest.origin.at, rope.rest.tail.at = rope.originPosition, rope.tailPosition
+    rope.shape, rope.buried = shape, nil
+    if rope.lookReady then Rope.UpdateRopeVisuals(rope) end
+    return true
 end
 
 --- Each frame a rope steps: free to rest, and no node further than REST_MOVE from where it was REST_AFTER ago (a
 --- snapshot taken when it last moved more, rope.restSnap), it rests.
 local function noteRest(rope, now)
     local may, why, taut = mayRest(rope)
-    if not may then rope.stillSince, rope.restWhy = nil, why return end
+    if not may then rope.stillSince, rope.restWhy, rope.freezeFrom = nil, why, nil return end
+    if freezes(rope) then
+        rope.freezeFrom = rope.freezeFrom or now
+        if now - rope.freezeFrom >= FREEZE_AFTER then return settled(rope) end
+    end
     local nodes, snap = rope.nodes, rope.restSnap
     if rope.stillSince and snap and #snap == #nodes then
         local lim = taut and REST_MOVE_TAUT or REST_MOVE
@@ -171,7 +268,7 @@ local function noteRest(rope, now)
         return
     end
     rope.restWhy = 'still, waiting'
-    if now - rope.stillSince >= REST_AFTER then beginRest(rope) end
+    if now - rope.stillSince >= REST_AFTER then settled(rope) end
 end
 
 --- Is a resting rope still at rest? `boxes`: the boxes of the ropes stepping this frame (`count` of them). Answers
@@ -187,6 +284,7 @@ local function stillResting(rope, boxes, count)
         if (at == nil) ~= (was == nil) or (at and #(at - was) > REST_ANCHOR) then return false, 'an end moved' end
     end
     if hungFrom(rope) then return false, 'someone hangs off it' end
+    if freezes(rope) then return true end   -- frozen: nothing near it wakes it
     local why = Rope.DisturbedNear(rope, r.box)
     if why then return false, why end
     for i = 1, count do
@@ -218,6 +316,7 @@ local function restCheck(ropes)
                 Rope.WakeRope(rope)
             elseif not still then
                 Rope.WakeRope(rope)
+                rope.shape = nil
                 rope.wokeWhy, rope.wokeCount = why, (rope.wokeCount or 0) + 1
                 Rope.Util.DebugPrint('rope', rope.serverRopeId, 'wakes:', why)
             end
@@ -255,7 +354,9 @@ CreateThread(function()
                     rope.simCheckAt = now + 500
                     me = me or GetEntityCoords(PlayerPedId())
                     local ok, sim = pcall(shouldSimulate, rope, me, myId)
-                    if ok and sim and rope.simulated == false then
+                    -- (one frozen keeps the shape it froze in)
+                    if ok and sim and rope.simulated == false and not (rope.resting and freezes(rope)) then
+                        rope.freezeFrom = nil
                         -- Waking: laid out afresh between its ends where they are now
                         local laid, err = pcall(Rope.SettleRope, rope)
                         if not laid then report(ropeKey, 'laying it out', err) end

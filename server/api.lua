@@ -24,6 +24,12 @@
         collide = { spacing = 1, vehicles = true, props = true }   world probing (default Config.WorldCollision)
         heldAt = { model, offset }   a held end sits at `offset` on the prop of `model` in that hand
         watch = { stretch = 0.35, holdMs = 250, broken = true }   raises ropeStretched and ropeEndBroken (below)
+        freeze = true     falls and tangles as any rope, then, lying still or 12 s after nobody holds it, stops for
+                          good: people, cars, explosions and other ropes no longer move or wake it. Only an end moved, or
+                          its length, does. The first game near it to freeze it says how it lies, and every other game,
+                          and whoever comes later, has it frozen so at once
+        shape = '...'     (with freeze and two fixed ends) how it froze before (whip_rope:ropeFrozen), kept by the
+                          resource over a restart; one that does not fit these ends is left out, and it falls afresh
         maxStretch = 0.2  a hard length 20% past its own; left out, the rope is elastic
       SetRopeEnd(id, which, end)    moves end 'origin' | 'tail': true, or false and why
       SetRopeLength(id, length, seconds)   its length made `length` metres (0.5 to 100) over `seconds` (0 or left out:
@@ -37,6 +43,7 @@
     A resource's rope stays when its player leaves, goes when the resource stops, and is never an item.
 
     Server events: whip_rope:ropeStretched (id, resource), whip_rope:ropeEndBroken (id, which, resource),
+    whip_rope:ropeFrozen (id, resource, shape), a `freeze` rope between two fixed ends lies still for good,
     whip_rope:ropeRemoved (id, resource, why) when whip_rope took it away itself (an admin's /clearropes).
     Client event (client/drag.lua): whip_rope:pulledFromHand (id, which, resource), the holder dragged off and let go,
     or died; a locked rope's end stays theirs till the resource moves it.
@@ -120,6 +127,7 @@ local function optsOf(spec)
     -- Unlocked: whether players may pick its ends up (or untie them) and hang off it
     o.noTake = spec.take == false or nil
     o.noHang = spec.hang == false or nil
+    o.freeze = spec.freeze == true or nil   -- client/main.lua A ROPE AT REST
     if type(spec.look) == 'table' then
         o.look = {
             model = tonumber(spec.look.model),
@@ -164,6 +172,45 @@ local function optsOf(spec)
     return o
 end
 
+-- How a frozen rope lies: every node in mm from its origin end, 3 numbers of 4 hex digits each.
+local SHAPE_NEAR = 30.0   -- m past its length a player may be to say it (client/main.lua FREEZE_RANGE, and ping)
+
+--- Could `shape` be this rope lying between its two fixed ends?
+local function shapeFits(rope, shape)
+    if type(shape) ~= 'string' or #shape ~= rope.nodes * 12 or shape:find('%X') then return false end
+    if rope.origin.type ~= 'fixed' or rope.tail.type ~= 'fixed' then return false end
+    local a, b = Ropes.endPos(rope.origin), Ropes.endPos(rope.tail)
+    local span = b - a
+    local lowest = math.min(0.0, span.z) - 1.5   -- under this it fell through a floor not loaded there
+    local px, py, pz, long = nil, nil, nil, 0.0
+    for at = 1, #shape, 12 do
+        local v = {}
+        for k = 0, 2 do
+            local n = tonumber(shape:sub(at + k * 4, at + k * 4 + 3), 16)
+            v[k + 1] = (n >= 32768 and n - 65536 or n) / 1000.0
+        end
+        local x, y, z = v[1], v[2], v[3]
+        if z < lowest then return false end
+        if px then
+            local gap = math.sqrt((x - px) ^ 2 + (y - py) ^ 2 + (z - pz) ^ 2)
+            if gap > rope.link * 1.5 + 0.05 then return false end
+            long = long + gap
+        elseif x * x + y * y + z * z > 0.01 then return false end
+        px, py, pz = x, y, z
+    end
+    return long <= Ropes.length(rope) * 1.15 + 0.1 and (px - span.x) ^ 2 + (py - span.y) ^ 2 + (pz - span.z) ^ 2 <= 0.01
+end
+
+--- A game says how a rope froze there: the first that fits is every game's.
+local function onFrozen(source, _, ropeId, shape)
+    local rope = Ropes.all[ropeId]
+    if not rope or not rope.byResource or rope.shape or not (rope.opts and rope.opts.freeze) then return end
+    if not Ropes.near(source, rope, SHAPE_NEAR) or not shapeFits(rope, shape) then return end
+    rope.shape = shape
+    TriggerClientEvent('whip_rope:shape', -1, rope.id, shape)
+    TriggerEvent('whip_rope:ropeFrozen', rope.id, rope.byResource, shape)
+end
+
 --- The most nodes a resource's rope has: past it the links get longer, printed once per resource.
 local MAX_NODES = 64
 local clampSaid = {}
@@ -180,6 +227,8 @@ function Ropes.create(spec, resource)
     local length = math.max(0.5, math.min(100.0, tonumber(spec.length) or Config.Rope.Length))
     local link = math.max(0.05, tonumber(spec.link) or Config.Rope.SegmentLength)
     local nodes = math.max(4, math.floor(length / link + 0.5) + 1)
+    local shape = spec.freeze == true and type(spec.shape) == 'string' and spec.shape or nil
+    if shape and #shape % 12 == 0 and #shape >= 48 then nodes = #shape // 12 end   -- as many as when it froze
     -- Every node costs every game near it each frame: MAX_NODES at most, with longer links
     if nodes > MAX_NODES then
         if not clampSaid[resource] then
@@ -200,6 +249,7 @@ function Ropes.create(spec, resource)
     }
     rope.originPosition = startOf(rope)
     if not rope.originPosition then return nil, 'neither end is anywhere yet' end
+    if shape and shapeFits(rope, shape) then rope.shape = shape end
     -- A loose end lies where the rope is laid out (Ropes.loose: so it can be found)
     for _, which in ipairs(Ropes.ENDS) do
         if rope[which].type == 'free' and not rope[which].at then rope[which].at = rope.originPosition end
@@ -233,6 +283,7 @@ function Ropes.setLength(id, length, seconds, resource)
     length = math.max(0.5, math.min(100.0, length))
     local secs = math.max(0.0, math.min(MOST_WIND_S, tonumber(seconds) or 0.0))
     rope.link = length / (rope.nodes - 1)
+    rope.shape = nil
     TriggerClientEvent('whip_rope:length', -1, rope.id, rope.link, secs)
     return true
 end
@@ -365,6 +416,9 @@ local function onEndBroken(source, _, ropeId, which)
 end
 
 Whip.register(function()
+    exports.whip_core:SecureEvent('whip_rope:frozen', {
+        rateLimit = 200, burst = 4, params = { { 'ropeId', 'id', 1, 2147483647 }, { 'shape', 'string', MAX_NODES * 12 } },
+    }, onFrozen)
     exports.whip_core:SecureEvent('whip_rope:stretched', {
         rateLimit = 500, burst = 2, params = { { 'ropeId', 'id', 1, 2147483647 } },
     }, onStretched)

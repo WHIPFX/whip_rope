@@ -634,7 +634,7 @@ function Rope.AddRopeFromServer(data)
     }
     Rope.ApplyEnd(rope, 'origin', data.origin)
     Rope.ApplyEnd(rope, 'tail', data.tail)
-    Rope.SettleRope(rope)
+    if not Rope.FreezeAs(rope, data.shape) then Rope.SettleRope(rope) end   -- (as it lies already)
     Rope.System.ropes[id] = rope
     Rope.EnsureRopeProps(rope)
     return rope
